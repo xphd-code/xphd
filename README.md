@@ -152,9 +152,8 @@ Developed by the Electronic Structure Theory Group, IIIT Allahabad.
 
 If you use xphd, please cite
 
-- R. Saraswat, M. Ansari, R. Verma and S. Bhattacharya, Real-time relaxation dynamics of dark
-  excitons in mirror-symmetric monolayers, [arXiv:2610.12996](https://arxiv.org/abs/2610.12996) (2026)
-- xphd, Zenodo, [doi:10.5281/zenodo.24184943](https://doi.org/10.5281/zenodo.24184943); code on GitHub, [github.com/xphd-code/xphd](https://github.com/xphd-code/xphd)
+- R. Saraswat, M. Ansari, R. Verma and S. Bhattacharya, Real-Time Relaxation Dynamics of Dark Excitons and Time-Resolved Photoemission in Mirror-Symmetric Monolayers, [arXiv:2610.12996](https://arxiv.org/abs/2610.12996) (2026)
+- xphd, Zenodo, [doi:10.5281/zenodo.25081285](https://doi.org/10.5281/zenodo.25081285); code on GitHub, [github.com/xphd-code/xphd](https://github.com/xphd-code/xphd)
 
 ```bibtex
 @misc{saraswat2026dark,
