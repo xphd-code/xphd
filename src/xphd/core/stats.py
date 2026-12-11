@@ -20,7 +20,7 @@ def bose(w, kT: float, wmin: float = 1e-5):
 
 
 def degeneracy_groups(E, tol: float = 2e-3):
-    """Indices of degenerate multiplets in a sorted energy list (eV)."""
+    """Indices of degenerate sets in a sorted energy list (eV)."""
     E = np.asarray(E, float)
     groups, cur = [], [0]
     for k in range(1, len(E)):

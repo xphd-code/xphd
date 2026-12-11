@@ -8,7 +8,7 @@
    / . \| |    | | | | |__| |
   /_/ \_\_|    |_| |_|_____/
 
-  Version 2.0.1  --  Exciton-Phonon Dynamics
+  Version 2.2.0  --  Exciton-Phonon Dynamics
 
   Developers:
     Rishabh Saraswat [1]            Mantasha Ansari [2]
@@ -38,8 +38,8 @@
 From Quantum ESPRESSO, LetzElPhC and yambo databases, xphd builds exciton–phonon matrix
 elements over the whole Brillouin zone and computes broadening-free exciton linewidths,
 self-energies and absorption lineshapes, mirror-parity and symmetry selection rules,
-exciton dipoles and chirality, real-time exciton relaxation and exciton photoemission
-(ARPES), thermal and time-resolved. Shown here for monolayer GaN.
+exciton dipoles and chirality, real-time exciton relaxation, exciton photoemission (ARPES)
+and the lesser Green's function, thermal and time-resolved. Shown here for monolayer GaN.
 
 ## Workflow
 
@@ -56,8 +56,8 @@ flowchart TD
     lw["<b>linewidth · sweep</b><br/>widths, lineshape"]
     sym["<b>parity · irreps</b><br/>selection-rule"]
     opt["<b>dipoles</b><br/>chirality"]
-    bte["<b>bte</b><br/>real-time populations"]
-    arp["<b>arpes</b><br/>exciton photoemission"]
+    bte["<b>bte · sectors · sector-flux</b><br/>real-time populations,<br/>mirror-parity blocks"]
+    arp["<b>arpes</b><br/>exciton photoemission,<br/>lesser Green's function"]
 
     scf --> ph
     scf --> nscf
@@ -132,6 +132,7 @@ extra: `scripts/hpc/install_cluster.sh` does both.
 | [`docs/xphd_run.pdf`](docs/xphd_run.pdf) | what the upstream codes must produce, every command in order, parallel runs, troubleshooting and the option reference |
 | `xphd --help`, `xphd <command> --help` | the options of every command |
 | [`scripts/hpc/`](scripts/hpc) | SLURM and PBS job templates |
+| [`scripts/glesser/`](scripts/glesser) | figures of the lesser Green's function against temperature and momentum |
 
 Every run writes a report next to its output: `<output>_report.pdf` on Windows and macOS (the
 command, inputs with checksums, every parameter, the outputs, plots of the results and the log),
@@ -167,7 +168,7 @@ If you use xphd, please cite
 @software{xphd,
   author  = {Saraswat, Rishabh and Ansari, Mantasha and Verma, Rekha and Bhattacharya, Sitangshu},
   title   = {xphd: exciton-phonon dynamics from first principles},
-  version = {2.0.1},
+  version = {2.2.0},
   year    = {2026},
   doi     = {10.5281/zenodo.24184943},
   url     = {https://github.com/xphd-code/xphd}

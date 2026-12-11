@@ -1,4 +1,4 @@
-"""Couplings averaged over degenerate multiplets (bte.degeneracy_average)."""
+"""Couplings averaged over degenerate sets (bte.degeneracy_average)."""
 import numpy as np
 import pytest
 
@@ -7,17 +7,17 @@ from xphd import bte
 N, NM, NE = 4, 3, 3
 
 
-def test_multiplets_by_energy_and_parity():
+def test_degenerate_groups_by_energy_and_parity():
     E = np.array([1.0, 1.00005, 1.2, 1.20003, 1.20008, 1.5])
-    assert bte.degenerate_multiplets(E, 1e-4) == [[0, 1], [2, 3, 4], [5]]
-    assert bte.degenerate_multiplets(E, 0.0) == [[i] for i in range(6)]
+    assert bte.degenerate_groups(E, 1e-4) == [[0, 1], [2, 3, 4], [5]]
+    assert bte.degenerate_groups(E, 0.0) == [[i] for i in range(6)]
     chi = np.array([1, -1, 1, 1, 0.2, -1])
-    assert bte.degenerate_multiplets(E, 1e-4, chi) == [[0], [1], [2, 3], [4], [5]]
+    assert bte.degenerate_groups(E, 1e-4, chi) == [[0], [1], [2, 3], [4], [5]]
     perm = [5, 2, 0, 4, 1, 3]
-    g = bte.degenerate_multiplets(E[perm], 1e-4)
+    g = bte.degenerate_groups(E[perm], 1e-4)
     assert sorted(sorted(perm[i] for i in x) for x in g) == [[0, 1], [2, 3, 4], [5]]
     D, info = bte.degeneracy_matrices(E[None, :], 1e-4)
-    assert np.allclose(D[0].sum(axis=1), 1) and info["multiplets"] == 2
+    assert np.allclose(D[0].sum(axis=1), 1) and info["groups"] == 2
     assert info["spread"] == pytest.approx(8e-5) and info["gap"] == pytest.approx(0.19995)
 
 
@@ -109,9 +109,9 @@ def test_build_rates_gauge_invariant(tmp_path):
 
 
 def test_pair_degenerate_everywhere(tmp_path):
-    """Partners whose bands stay degenerate at every Q are one multiplet everywhere: equal rows,
-    equal columns, totals unchanged, and equal populations stay equal -- which without the
-    averaging they do not."""
+    """Partners whose bands stay degenerate at every Q are one degenerate set everywhere: equal
+    rows, equal columns, totals unchanged, and equal populations stay equal -- which without
+    the averaging they do not."""
     A = _arcs(tmp_path, "a", 3, split=0.0)
     dbl = np.array([1, 2])
     F0 = np.zeros(N * N * NE)

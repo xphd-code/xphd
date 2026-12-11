@@ -22,7 +22,7 @@ def test_different_ranking_disagrees():
 
 import numpy as np
 
-from xphd.dipoles import multiplet_checks
+from xphd.dipoles import degenerate_checks
 
 
 def _pair(rng, d=1.0):
@@ -37,7 +37,7 @@ def test_degenerate_pair_any_basis_passes():
     """Isotropic and equal partners in whatever basis the solver chose."""
     rng = np.random.default_rng(1)
     D = np.concatenate([_pair(rng, 1.0), _pair(rng, 0.7)], axis=1)
-    rows, acc, former = multiplet_checks(D, [[0, 1], [2, 3]], np.arange(4.0))
+    rows, acc, former = degenerate_checks(D, [[0, 1], [2, 3]], np.arange(4.0))
     assert len(rows) == 2 and not acc
     assert max(r["aniso"] for r in rows) < 1e-12
     assert max(r["imbalance"] for r in rows) < 1e-12
@@ -50,7 +50,7 @@ def test_dark_state_merged_by_the_tolerance():
     brightest pairs were equal to 0.3 %."""
     rng = np.random.default_rng(2)
     D = np.concatenate([_pair(rng), np.zeros((3, 1))], axis=1)
-    rows, acc, former = multiplet_checks(D, [[0, 1, 2]], np.zeros(3))
+    rows, acc, former = degenerate_checks(D, [[0, 1, 2]], np.zeros(3))
     assert abs(former[0] - 1.0) < 1e-12
     assert rows[0]["aniso"] < 1e-12 and rows[0]["imbalance"] is None
     assert acc == [[0, 1, 2]]
@@ -64,7 +64,7 @@ def test_noise_on_a_dark_pair_is_not_judged():
     noise[:2, 0] = 2e-3
     noise[:2, 1] = 1e-5
     D = np.concatenate([_pair(rng), noise], axis=1)
-    rows, _, former = multiplet_checks(D, [[0, 1], [2, 3]], np.arange(4.0))
+    rows, _, former = degenerate_checks(D, [[0, 1], [2, 3]], np.arange(4.0))
     assert former[0] > 0.99 and former[1] == [2, 3]
     assert [r["states"] for r in rows] == [[0, 1]]
 
@@ -75,11 +75,11 @@ def test_broken_symmetry_and_split_pair_fail():
     rng = np.random.default_rng(4)
     P = _pair(rng)
     hel = np.array([[1], [1j], [0]]) / np.sqrt(2)
-    rows, _, _ = multiplet_checks(hel, [[0]], np.zeros(1))
+    rows, _, _ = degenerate_checks(hel, [[0]], np.zeros(1))
     assert abs(rows[0]["aniso"] - 1.0) < 1e-12
     Q = P.copy()
     Q[0] *= 1.1
-    rows, _, _ = multiplet_checks(Q, [[0, 1]], np.zeros(2))
+    rows, _, _ = degenerate_checks(Q, [[0, 1]], np.zeros(2))
     assert rows[0]["aniso"] > 0.05
 
 
@@ -99,7 +99,7 @@ def test_solver_mixing_closes_with_the_neighbours():
     isotropic when that pair joins."""
     from xphd.dipoles import isotropic_cluster
     D, E = _mixed(0.3, np.random.default_rng(5))
-    rows, _, _ = multiplet_checks(D, [[0, 1], [2, 3]], E)
+    rows, _, _ = degenerate_checks(D, [[0, 1], [2, 3]], E)
     assert max(r["aniso"] for r in rows) > 0.05
     c = isotropic_cluster(D, E, [0, 1])
     assert c["closed"] and c["states"] == [0, 1, 2, 3]
@@ -123,7 +123,7 @@ def _aniso_of(D, idx):
     return (hi - lo) / (hi + lo)
 
 
-def test_weak_multiplet_borrowing_from_a_distant_bright_state():
+def test_weak_degenerate_set_borrowing_from_a_distant_bright_state():
     """Why "open" is not "error": a weak pair with a 2 % admixture of a pair 100 times brighter,
     3 meV away, is strongly anisotropic and does not close within 2 meV; the strongest
     neighbour is reported."""
@@ -134,7 +134,7 @@ def test_weak_multiplet_borrowing_from_a_distant_bright_state():
     w1, b1 = np.cos(th) * W[:, 0] + np.sin(th) * B[:, 0], -np.sin(th) * W[:, 0] + np.cos(th) * B[:, 0]
     D = np.stack([w1, W[:, 1], b1, B[:, 1]], axis=1)
     E = np.array([3.0, 3.0, 3.003, 3.003])
-    rows, _, _ = multiplet_checks(D, [[0, 1], [2, 3]], E)
+    rows, _, _ = degenerate_checks(D, [[0, 1], [2, 3]], E)
     weak = [r for r in rows if r["states"] == [0, 1]][0]
     assert weak["aniso"] > 0.1
     c = isotropic_cluster(D, E, [0, 1])

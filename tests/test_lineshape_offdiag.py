@@ -103,14 +103,14 @@ def test_symmetry_report():
     S[:, 2, 2] = -0.02j
     sm = ls.SigmaMatrix(w, S, np.array([2.0, 2.0, 2.1]), 77.0)
     out = ls.symmetry_report(sm, chi0=[1, 1, -1], verbose=False)
-    assert out["parity"] == 0.0 and out["multiplet"] == 0.0 and out["groups"] == [[0, 1]]
+    assert out["parity"] == 0.0 and out["degenerate set"] == 0.0 and out["groups"] == [[0, 1]]
     S2 = S.copy()
     S2[:, 0, 2] = S2[:, 2, 0] = 0.003
     S2[:, 0, 1] = 0.002j
     S2[:, 1, 0] = -0.002j
     out = ls.symmetry_report(ls.SigmaMatrix(w, S2, sm.E_bare, 77.0), chi0=[1, 1, -1],
                              verbose=False)
-    assert out["parity"] == pytest.approx(0.15) and out["multiplet"] == pytest.approx(0.1)
+    assert out["parity"] == pytest.approx(0.15) and out["degenerate set"] == pytest.approx(0.1)
 
 
 def test_bright_window():
@@ -131,7 +131,7 @@ def test_command_temperature_table(archive, tmp_path, monkeypatch, capsys):
     cli.main(["lineshape", str(archive), "--T", "100", "300", "--refine", "2",
               "--n-omega", "301", "--bsdb", "fake", "--n-plot", "501", "-o", str(out)])
     txt = capsys.readouterr().out
-    assert "at w = E_A (Chan)" in txt and "lowest bright multiplet" in txt
+    assert "at w = E_A (Chan)" in txt and "lowest bright degenerate set" in txt
     z = np.load(out)
     assert list(z["T"]) == [100.0, 300.0]
     assert z["sigma"].shape == (2, 301, arc.nexc, arc.nexc)

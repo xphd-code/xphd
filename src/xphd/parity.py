@@ -7,7 +7,7 @@ import os
 import numpy as np
 
 from .excsym import rep_matrix_Q, shift_map, sigma_h_trace
-from .multiplet import energy_groups, sigma_blocks, time_reversed
+from .degenerate import energy_groups, sigma_blocks, time_reversed
 from .spin import spin_report
 from .yambo import (full_zone_kpoints, ibz_parents, lattice, load_dmats,
                     load_excitons, sigma_h_op, spatial_ops)
@@ -25,9 +25,9 @@ def main(argv=None):
                    help="states per Q; 1 is enough for the lowest-band map "
                         "and is far faster")
     p.add_argument("--deg-tol", type=float, default=0.005,
-                   help="eV; states closer than this form one multiplet, whose "
+                   help="eV; states closer than this form one degenerate set, whose "
                         "sigma_h matrix is stored so that `xphd selection-rule "
-                        "--rotate` can split the coupling by the multiplet's "
+                        "--rotate` can split the coupling by the degenerate set's "
                         "parity eigenstates instead of the solver's mixed "
                         "states (default 5 meV; 0 stores none)")
     p.add_argument("-o", "--out", default="parity.npz")
@@ -91,10 +91,10 @@ def main(argv=None):
     if a.deg_tol > 0:
         mu = np.concatenate([np.linalg.eigvalsh(0.5 * (M + M.conj().T)) for M in sig_ibz])
         multi = sum(int((np.bincount(g) > 1).sum()) for g in grp_ibz)
-        print(f"  multiplets (states within {a.deg_tol * 1e3:g} meV): "
+        print(f"  degenerate sets (states within {a.deg_tol * 1e3:g} meV): "
               f"{multi} with more than one state over {len(grp_ibz)} irreducible Q")
         print(f"  within 0.02 of +-1:  per state {100 * np.mean(np.abs(np.abs(chi_ibz) - 1) < 0.02):.1f}%"
-              f",  after rotating each multiplet {100 * np.mean(np.abs(np.abs(mu) - 1) < 0.02):.1f}%")
+              f",  after rotating each degenerate set {100 * np.mean(np.abs(np.abs(mu) - 1) < 0.02):.1f}%")
     print(f"  lowest state: {100 * np.mean(low > 0.5):.1f}% even, "
           f"{100 * np.mean(low < -0.5):.1f}% odd, "
           f"{100 * np.mean(np.abs(low) <= 0.5):.1f}% undetermined")

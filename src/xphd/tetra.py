@@ -48,6 +48,46 @@ def _tri_weights(e, area, flat_width):
     return out
 
 
+def _tri_weights3(a, b, c, area, flat_width):
+    """`_tri_weights` for vertex values given as three arrays of any shape."""
+    lo = np.minimum(np.minimum(a, b), c)
+    hi = np.maximum(np.maximum(a, b), c)
+    mid = np.maximum(np.minimum(a, b), np.minimum(np.maximum(a, b), c))
+    d21 = mid - lo
+    d31 = hi - lo
+    d32 = hi - mid
+    fw = flat_width
+    m1 = (lo <= 0.0) & (0.0 < mid) & (d21 > fw) & (d31 > fw)
+    m2 = (mid <= 0.0) & (0.0 <= hi) & (d32 > fw) & (d31 > fw)
+    mf = d31 <= fw
+    one = np.ones_like(lo)
+    s21 = np.where(m1, d21, one)
+    s31 = np.where(m1 | m2, d31, one)
+    s32 = np.where(m2, d32, one)
+    A = (-lo) / s21
+    B = (-lo) / s31
+    D1 = 2.0 * area * (-lo) / (s21 * s31)
+    C = hi / s31
+    D = hi / s32
+    D2 = 2.0 * area * hi / (s32 * s31)
+    eav = (lo + mid + hi) / 3.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fl = area * ((1.0 / np.pi) * fw / (eav ** 2 + fw ** 2)) / 3.0
+    zero = np.zeros_like(lo)
+    w0 = np.where(m1, D1 * (2.0 - A - B) * 0.5, np.where(m2, D2 * C * 0.5, np.where(mf, fl, zero)))
+    w1 = np.where(m1, D1 * A * 0.5, np.where(m2, D2 * D * 0.5, np.where(mf, fl, zero)))
+    w2 = np.where(m1, D1 * B * 0.5, np.where(m2, D2 * (2.0 - C - D) * 0.5,
+                                              np.where(mf, fl, zero)))
+    ra = (b < a).astype(np.int8) + (c < a)
+    rb = (a <= b).astype(np.int8) + (c < b)
+    rc = (a <= c).astype(np.int8) + (b <= c)
+
+    def pick(r):
+        return np.where(r == 0, w0, np.where(r == 1, w1, w2))
+
+    return pick(ra), pick(rb), pick(rc)
+
+
 def delta_weights_2d(D, flat_width=1e-4, diag="anti"):
     """Integration weights on a periodic 2D mesh for  (1/Omega) int d2q f(q) delta(D(q))."""
     D = np.asarray(D, dtype=float)

@@ -180,8 +180,8 @@ def gamma_acoustic(hw0, acoustic_cut):
 DEG_TOL = 1e-4
 
 
-def degenerate_multiplets(E, tol=DEG_TOL, chi=None):
-    """Degenerate multiplets of the states at one Q: index lists."""
+def degenerate_groups(E, tol=DEG_TOL, chi=None):
+    """degenerate sets of the states at one Q: index lists."""
     E = np.asarray(E, float)
     order = np.argsort(E, kind="stable")
     groups, cur = [], [int(order[0])]
@@ -214,7 +214,7 @@ def degeneracy_matrices(E_grid, tol=DEG_TOL, chi_grid=None):
     nman, qs, spread, gap = 0, set(), 0.0, np.inf
     gamma = []
     for a in range(nQ):
-        gs = degenerate_multiplets(E_grid[a], tol,
+        gs = degenerate_groups(E_grid[a], tol,
                                   None if chi_grid is None else chi_grid[a])
         for g in gs:
             D[a][np.ix_(g, g)] = 1.0 / len(g)
@@ -234,23 +234,23 @@ def degeneracy_matrices(E_grid, tol=DEG_TOL, chi_grid=None):
         apart = member[o][1:] != member[o][:-1]
         if apart.any():
             gap = min(gap, float(d[apart].min()))
-    return D, dict(multiplets=nman, q_points=len(qs), spread=spread, gap=gap, gamma=gamma)
+    return D, dict(groups=nman, q_points=len(qs), spread=spread, gap=gap, gamma=gamma)
 
 
 def degeneracy_average(g2, D_init, D_fin):
-    """Couplings averaged over degenerate multiplets, at both ends."""
+    """Couplings averaged over degenerate sets, at both ends."""
     return np.einsum("ab,qmbc,qdc->qmad", D_init, g2, D_fin, optimize=True)
 
 
 def _deg_report(info, tol, chi):
-    if info["multiplets"] == 0:
-        return (f"  degenerate multiplets (--deg-tol {tol * 1e3:g} meV): none -- "
+    if info["groups"] == 0:
+        return (f"  degenerate sets (--deg-tol {tol * 1e3:g} meV): none -- "
                 f"couplings used state by state")
     at_g = "; ".join(f"states {'+'.join(str(i + 1) for i in g)} at {e:.5f} eV "
                      f"({w * 1e3:.3f} meV wide)" for g, e, w in info.get("gamma", []))
-    return (f"  couplings averaged over degenerate multiplets (--deg-tol {tol * 1e3:g} meV"
+    return (f"  couplings averaged over degenerate sets (--deg-tol {tol * 1e3:g} meV"
             + (", split by parity" if chi is not None else ", by energy alone") + "): "
-            f"{info['multiplets']} multiplets at {info['q_points']} Q, widest "
+            f"{info['groups']} degenerate sets at {info['q_points']} Q, widest "
             f"{info['spread'] * 1e3:.3f} meV; nearest states kept apart "
             f"{info['gap'] * 1e3:.3f} meV"
             + (f"\n    at Gamma: {at_g}" if at_g else "\n    at Gamma: none"))
@@ -292,7 +292,7 @@ def build_rates(archives, T, acoustic_cut=1e-4, flat_width=0.0,
         Dg, info = degeneracy_matrices(E.reshape(Nq, ne), deg_tol, parity)
         if verbose:
             print(_deg_report(info, deg_tol, parity))
-        if info["multiplets"] == 0:
+        if info["groups"] == 0:
             Dg = None
 
     tri = _triangulate(n1, n2)
@@ -415,12 +415,14 @@ def _outrate_worker(args):
     """One archive's contribution to the refined out-rates."""
     path, cfg = args
     from .io.excph import ExcPhArchive
+    from .tetra import _tri_weights3
     arc = ExcPhArchive(path, mesh=cfg.get("mesh"))
     n1, n2 = arc.n1, arc.n2
     ne, nmod = arc.nexc, arc.nmod
     f = cfg["refine"]
     m1, m2 = n1 * f, n2 * f
-    kT = max(KB_EV * cfg["T"], 1e-12)
+    single = np.ndim(cfg["T"]) == 0
+    Ts = np.atleast_1d(np.asarray(cfg["T"], float))
     fw = cfg["flat_width"]
 
     tri = _triangulate(m1, m2)
@@ -445,27 +447,38 @@ def _outrate_worker(args):
                        f).reshape(m1 * m2, nmod, ne, ne)
 
     live = hf > cfg["acoustic_cut"]
-    N = np.zeros_like(hf)
-    N[live] = 1.0 / np.expm1(np.clip(hf[live] / kT, 0.0, 200.0))
+    N = np.zeros(hf.shape + (len(Ts),))
+    for t, T in enumerate(Ts):
+        kT = max(KB_EV * T, 1e-12)
+        N[live, t] = 1.0 / np.expm1(np.clip(hf[live] / kT, 0.0, 200.0))
     gf = np.where(live[:, :, None, None], gf, 0.0)
 
+    En = np.asarray(arc.E_n, float)
     chunk = int(cfg.get("chunk") or len(tri))
-    acc = np.zeros(ne)
+    acc = np.zeros((len(Ts), ne))
+    band = np.arange(ne)
     for s0 in range(0, len(tri), chunk):
         tc = tri[s0:s0 + chunk]
-        Et = np.transpose(Ef[tc], (1, 0, 2))
-        Wt = np.transpose(hf[tc], (1, 0, 2))
-        Nt = np.transpose(N[tc], (1, 0, 2))
-        gt = np.transpose(gf[tc], (1, 0, 2, 3, 4))
-        dE = arc.E_n[None, None, :, None] - Et[:, :, None, :]
-        Wb = Wt[:, :, :, None, None]
-        Wa = triangle_weights(dE[:, :, None, :, :] + Wb, area, fw)
-        We = triangle_weights(dE[:, :, None, :, :] - Wb, area, fw)
-        for v in range(3):
-            Nv = Nt[v][:, :, None, None]
-            acc += (pref * gt[v] * (Wa[v] * Nv + We[v] * (1.0 + Nv))
-                    ).sum(axis=(0, 1, 3))
-    return arc.q_index(), acc
+        shape = (len(tc), nmod, ne, ne)
+        dE = [En[None, :, None] - Ef[tc[:, k]][:, None, :] for k in range(3)]
+        for sign in (1.0, -1.0):
+            v = [dE[k][:, None, :, :] + sign * hf[tc[:, k]][:, :, None, None]
+                 for k in range(3)]
+            lo = np.minimum(np.minimum(v[0], v[1]), v[2])
+            hi = np.maximum(np.maximum(v[0], v[1]), v[2])
+            cand = np.flatnonzero(((lo <= 0.0) & (hi >= 0.0)) | (hi - lo <= fw))
+            del lo, hi
+            if cand.size == 0:
+                continue
+            c_, m_, i_, j_ = np.unravel_index(cand, shape)
+            w = _tri_weights3(*(vk.reshape(-1)[cand] for vk in v), area, fw)
+            onehot = (i_[:, None] == band).astype(float)
+            for k in range(3):
+                p = tc[c_, k]
+                gw = pref * gf[p, m_, i_, j_] * w[k]
+                fac = N[p, m_] if sign > 0 else 1.0 + N[p, m_]
+                acc += (fac * gw[:, None]).T @ onehot
+    return arc.q_index(), (acc[0] if single else acc)
 
 
 def outrate_chunk(nmod, ne, mem_gb=None):
@@ -502,6 +515,8 @@ def refined_out_rates(archives, T, refine=None, acoustic_cut=1e-4,
 
     ntri = 2 * (n1 * f) * (n2 * f)
     chunk = outrate_chunk(nmod, ne, mem_gb)
+    multi = np.ndim(T) > 0
+    T = [float(t) for t in T] if multi else T
     cfg = dict(T=T, refine=f, acoustic_cut=acoustic_cut,
                flat_width=flat_width, g2_mode=g2_mode, mesh=(n1, n2),
                hw_fine=str(hw_fine) if hw_fine is not None else None,
@@ -512,6 +527,8 @@ def refined_out_rates(archives, T, refine=None, acoustic_cut=1e-4,
         print(f"refining out-rates on {n1*f}x{n2*f} "
               f"({ntri} triangles) x {len(paths)} Q-points"
               + (f", in chunks of {chunk} triangles" if chunk < ntri else "")
+              + (f"\n  {len(T)} temperatures in one pass, {min(T):g} .. {max(T):g} K"
+                 if multi else "")
               + ("\n  phonons from matdyn (matching the linewidths)"
                  if hw_fine is not None else
                  "\n  phonons Fourier-interpolated -- pass hw_fine= to use "
@@ -528,9 +545,9 @@ def refined_out_rates(archives, T, refine=None, acoustic_cut=1e-4,
                         workers=workers, checkpoint=checkpoint, keys=keys,
                         desc="out-rates", verbose=verbose, to_all=True)
 
-    out = np.zeros(n1 * n2 * ne)
+    out = np.zeros((len(T), n1 * n2 * ne) if multi else n1 * n2 * ne)
     for (a, b), acc in res:
-        out[(a * n2 + b) * ne:(a * n2 + b) * ne + ne] = acc
+        out[..., (a * n2 + b) * ne:(a * n2 + b) * ne + ne] = acc
     return out
 
 
@@ -822,7 +839,7 @@ def windowed_rates(archives, T, window, refine=None, hw_fine=None,
                    n_acoustic=3, channels=False, workers=1, checkpoint=None,
                    mem_gb=None, q_per_task=16, out_ref=None, plan_only=False,
                    acoustic_scaling="none", parity=None, acoustic_power=None,
-                   deg_tol=DEG_TOL, verbose=True):
+                   deg_tol=DEG_TOL, exchange=None, verbose=True):
     """Rate matrix on the REFINED mesh, for the states within `window` (eV) of the lowest
     exciton energy."""
     if bose not in ("node", "crossing"):
@@ -866,9 +883,14 @@ def windowed_rates(archives, T, window, refine=None, hw_fine=None,
     Dg, deg_info = None, None
     if deg_tol and deg_tol > 0:
         Dg, deg_info = degeneracy_matrices(Ec.reshape(n1 * n2, ne), deg_tol, parity)
-        if deg_info["multiplets"] == 0:
+        if deg_info["groups"] == 0:
             Dg = None
-    Ef = fine_band(Ec, f, band_interp).reshape(m1 * m2, ne)
+    Ef = fine_band(Ec, f, band_interp)
+    if exchange is not None and f > 1:
+        from .exchange import correct
+        Ef, _ = correct(Ef, Ec, exchange, parity=parity, verbose=verbose and root,
+                        label="refined states")
+    Ef = Ef.reshape(m1 * m2, ne)
     Emin = Ef.min()
     inwin = (Ef - Emin) <= window
     nw = int(inwin.sum())
@@ -1037,7 +1059,8 @@ def windowed_rates(archives, T, window, refine=None, hw_fine=None,
                 acoustic_scaling=acoustic_scaling, acoustic_power=acoustic_power,
                 deg_tol=float(deg_tol or 0.0),
                 Q_red=Q_red, band=band, Q_coarse_red=Q_coarse, on_node=node,
-                fine_q=fq, forward_out=out)
+                fine_q=fq, forward_out=out,
+                **({} if exchange is None else exchange.as_meta()))
     return RateMatrix(P, P.T.copy(), R, E, (m1, m2, ne), chan, meta=meta)
 
 
@@ -1238,6 +1261,10 @@ def save_snapshots(rm, sol, path, channels=True, verbose=True, extra=None):
                    coarse_mesh=np.array([*rm.meta["coarse_mesh"], 1]),
                    window=rm.meta["window"], refine=rm.meta["refine"],
                    on_node=rm.meta["on_node"], bose=rm.meta.get("bose", ""))
+        if "bright_exchange" in rm.meta:
+            out.update(bright_exchange=np.array(str(rm.meta["bright_exchange"])),
+                       bright_pair=np.array(rm.meta["bright_pair"]),
+                       alat=np.array(rm.meta["alat"], float))
 
     fw_t, fw0 = exph_linewidths(rm, sol.y)
     out.update(fwhm_exph_t=fw_t.T.astype(np.float32), fwhm_exph0=fw0.astype(np.float32))

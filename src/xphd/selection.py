@@ -75,11 +75,11 @@ def panel(ax, Q, dat, vmax, title, cmap="afmhot", limit=0.8):
 
 def _rotated_split(arc, d, idx, S, nexc, p_nu, ok_nu, p_lam, tol):
     """Allowed / forbidden / undefined |G|^2 per q, split by the parity eigenstates of each
-    near-degenerate multiplet of final states."""
-    from .multiplet import split_by_parity
+    near-degenerate set of final states."""
+    from .degenerate import split_by_parity
     need = ("sigma_ibz", "group_ibz", "trev", "iQ_ibz")
     if not all(k in d.files for k in need):
-        raise SystemExit("--rotate needs the multiplet matrices: rerun "
+        raise SystemExit("--rotate needs the degenerate set matrices: rerun "
                          "xphd parity ... --deg-tol 0.005")
     sig, grp, trev, iqi = (d["sigma_ibz"], d["group_ibz"], d["trev"], d["iQ_ibz"])
     if sig.shape[1] < nexc:
@@ -102,7 +102,7 @@ def _rotated_split(arc, d, idx, S, nexc, p_nu, ok_nu, p_lam, tol):
         G_for[iq] = W[good & (np.abs(prod + p_lam) < 0.5)].sum()
         G_und[iq] = W[~good].sum()
     mus = np.concatenate(mus)
-    print(f"   multiplet eigen-parities defined (|mu| > {tol:g}) for "
+    print(f"   degenerate set eigen-parities defined (|mu| > {tol:g}) for "
           f"{100 * np.mean(np.abs(mus) > tol):.1f}% of (q, state); "
           f"within 0.02 of +-1: {100 * np.mean(np.abs(np.abs(mus) - 1) < 0.02):.1f}%")
     return G_all, G_for, G_und
@@ -118,7 +118,7 @@ def main(argv=None):
                         "point is excluded rather than forced to a parity")
     p.add_argument("--rotate", action="store_true",
                    help="split the coupling by the parity EIGENSTATES of each "
-                        "near-degenerate multiplet of final states (needs a "
+                        "near-degenerate set of final states (needs a "
                         "parity.npz written with --deg-tol), instead of by "
                         "the per-state chi of the solver's possibly mixed "
                         "states. Nothing is excluded for being mixed; only "
@@ -195,7 +195,7 @@ def main(argv=None):
                                              p_lam, a.tol)
     tot = G_all.sum() + G_for.sum() + G_und.sum()
     print(f"\n   SELECTION RULE, initial state {a.state}"
-          + ("  (multiplets rotated to sigma_h eigenstates)" if a.rotate else ""))
+          + ("  (degenerate sets rotated to sigma_h eigenstates)" if a.rotate else ""))
     print(f"     allowed    {G_all.sum():12.4e}  {100*G_all.sum()/tot:6.2f}%")
     print(f"     forbidden  {G_for.sum():12.4e}  {100*G_for.sum()/tot:6.2f}%")
     print(f"     undefined  {G_und.sum():12.4e}  {100*G_und.sum()/tot:6.2f}%"

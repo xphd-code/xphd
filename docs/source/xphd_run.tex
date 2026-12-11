@@ -210,14 +210,18 @@ xphd lineshape <ARCH>/GI_ExcPh_Q0001.npz --T 10 77 300 --hw-fine hw_fine.npy \
       --acoustic-model shell --acoustic-scaling omega --parity parity.npz \
       --bsdb <BSE_DIR>/ndb.BS_diago_Q1 --n-omega 4801 -o lineshape.npz
 \end{cmd}
-\step{\texttt{linewidth}: golden-rule width of every state at one $\bQ$, the energy $\delta$ integrated on fine-mesh triangles
+\step{\texttt{linewidth}: scattering width of every state at one $\bQ$, the energy $\delta$ integrated on fine-mesh triangles
 (exciton energies refined by local quadratics), emission/absorption and per branch. \texttt{sweep}: the same at every $\bQ$, unfolded
 onto the zone. \texttt{selfenergy}: $\Sigma(\omega)$ of one state with its Kramers--Kronig partner. \texttt{lineshape}: the full
 $\Sigma$ matrix and the absorption line; final states carry the self-consistent width (\texttt{--final-width sc}, default).}
 {Archives and \texttt{hw\_fine.npy}; for \texttt{lineshape} the dipoles (\texttt{--bsdb} or \texttt{--dipoles}) and \texttt{parity.npz}.}
 {\texttt{G.npz}, \texttt{lw\_77K.npz}, \texttt{se.npz}, \texttt{lineshape.npz}.}
 {The acoustic channel inside the cell around $q=0$ is zero by the sum rule unless a model is chosen: \texttt{none} drops it, which
-underestimates the width at a band minimum. \texttt{lineshape} prints the symmetry check (opposite parities $\approx0$, degenerate blocks
+underestimates the width at a band minimum. A bright doublet at $\Gamma$ splits linearly in $|\bQ|$ by long-range exchange, which the
+local quadratics cannot draw inside the first cell: \texttt{--bright-exchange S0 --bright-states I J --alat A} puts the onset
+$\Delta=s_0|\bQ|/(1+|\bQ|/Q_c)$ into the refined energies of the upper member, $Q_c$ fixed by the BSE splitting on the first shell
+(\texttt{linear}: the line through it); also in \texttt{linewidth}, \texttt{sweep}, \texttt{selfenergy}, and \texttt{bte}/\texttt{sector-flux}
+with \texttt{--window}. \texttt{lineshape} prints the symmetry check (opposite parities $\approx0$, degenerate blocks
 proportional to the identity), the final-width gain (well below 1) and warns if the line is narrower than half its on-shell width; the widths
 at low $T$ need a frequency step below the width (\texttt{--n-omega}).}
 
@@ -232,11 +236,11 @@ xphd selection-rule --archive <ARCH>/GI_ExcPh_Q0001.npz --parity parity.npz --la
                     --state 1 --by-final
 \end{cmd}
 \step{$\chi(\sigma_h)$ of every exciton at every $\bQ$ (unfolded with yambo's own map); band parities; irrep labels with the closure
-of each multiplet; the coupling split into symmetry-allowed and -forbidden.}
+of each degenerate set; the coupling split into symmetry-allowed and -forbidden.}
 {\texttt{SAVE}, the BSE at all $\bQ$, \texttt{Dmats.npy}, an archive, phonon labels.}
 {\texttt{parity.npz}, \texttt{band\_parity.npz}, \texttt{irreps.npz}, figures.}
 {Every state $\pm1$ (fractional values: a mixed near-degenerate pair; \texttt{--rotate} in \texttt{selection-rule});
-forbidden/allowed at the level of numerical noise; every multiplet closes.}
+forbidden/allowed at the level of numerical noise; every degenerate set closes.}
 
 \subsection{Optics}
 \begin{cmd}
@@ -245,7 +249,7 @@ xphd chirality --save <SAVE> --bse-dir <BSE_DIR> --dipoles exc_dipoles.npy --sta
 \end{cmd}
 \step{Complex $x,y,z$ dipoles of the $\bQ=0$ states from one BSE (validated against yambo's residuals); helicity and valley
 polarisation of a degenerate pair.}{\texttt{SAVE}, the BSE with \texttt{ndb.dipoles}.}{\texttt{exc\_dipoles.npy}; numbers.}
-{Residuals agree per degenerate multiplet; a bright valley pair has helicity $\pm1$.}
+{Residuals agree per degenerate set; a bright valley pair has helicity $\pm1$.}
 
 \subsection{Transport}
 \begin{cmd}
@@ -262,6 +266,29 @@ xphd bte '<ARCH>/GI_ExcPh_Q*.npz' --T 77 --hw-fine hw_fine.npy --parity parity.n
 {The snapshot file (populations, energies, per-state widths at every delay).}
 {$N/N_0=1$ throughout; the final distribution against Boltzmann at $T$ (printed).}
 
+\subsection{Mirror-parity blocks}
+\begin{cmd}
+xphd sectors snaps_77K.npz --parity parity.npz --dipoles exc_dipoles.npy
+xphd sector-flux '<ARCH>/GI_ExcPh_Q*.npz' --parity parity.npz --T 77 --hw-fine hw_fine.npy --window 0.08 \
+     --acoustic-model shell --acoustic-scaling omega --save SAVE --elph ndb.elph
+\end{cmd}
+\step{In a layer with $\sigma_h$ every state carries a parity at every $\bQ$, and only odd phonons move excitons between the even
+and the odd block. \texttt{sectors} splits the BTE populations by parity: the block shares, each block's distance $D_\pm$ from its own
+Boltzmann distribution, the chemical-potential difference $\Delta\mu$ between them, the settling times $t_{\rm in}$ (inside) and $t_x$
+(between), the exchange time $\tau_x$ fitted to the approach of the odd share, and whether the relaxation is two-stage.
+With \texttt{--dipoles} (from \texttt{xphd dipoles}) it also gives the emission of the light cone: in-plane from the even block,
+$z$-polarized from the odd one, and their ratio over its equilibrium value, $R/R_{\rm eq}$, which equals $e^{\Delta\mu/k_BT}$ once
+both blocks are internally Boltzmann.
+\texttt{sector-flux} builds the same rate matrix as \texttt{bte} (same options) and splits the equilibrium flux between the blocks over
+phonon branch, emission and absorption, phonon energy and region of the zone; its slowest mode gives $\tau_x$ without a BTE run.
+\texttt{--save} names the zone regions, \texttt{--elph} the phonons (parity, $w_z$, longitudinal fraction, names by rank).}
+{The snapshot file and \texttt{parity.npz} (\texttt{--nstates} at least the BTE's states per $\bQ$); optionally
+\texttt{exc\_dipoles.npy} from the same BSE; for \texttt{sector-flux} the
+archives and the BTE's options.}
+{\texttt{<snapshots>\_sectors.npz} (time series and times); \texttt{sector\_flux.npz} (times and decomposition per temperature).}
+{The two exchange times agree (slowest mode against the fit to the populations); the flux carried by even phonons is zero;
+the in-plane dipole strength sits on even states and the $z$ strength on odd ones.}
+
 \subsection{Photoemission}
 \begin{cmd}
 xphd arpes --save <SAVE> --bse-dir <BSE_DIR> --qp-db <GW>/ndb.QP --temperature 300 --nstates 100 -o arpes_300K.npz
@@ -276,6 +303,27 @@ the spectra against the delay.}
 {One map per delay and the series file.}
 {The replica lies below the conduction band by the binding energy; the zone-integrated intensity is constant in time.
 With spin--orbit bands use \texttt{--spin-deg 1}. In PowerShell write \texttt{"K'"} in double quotes.}
+
+\subsection{The lesser Green's function at many temperatures}
+\begin{cmd}
+xphd bte '<ARCH>/GI_ExcPh_Q*.npz' --temps 10 77 300 --hw-fine hw_fine.npy --workers 8 \
+     --refine-only --save-outrates outrates_{T}K.npz
+xphd bte '<ARCH>/GI_ExcPh_Q*.npz' --T 77 --hw-fine hw_fine.npy --outrates outrates_77K.npz \
+     --inject uniform --state 1 --t-end 1000 --nt 2 --snapshots snaps_77K.npz
+xphd arpes --save <SAVE> --bse-dir <BSE_DIR> --qp-db <GW>/ndb.QP --path M K G "K'" M --fine 2400 \
+           --snapshots snaps_77K.npz --boltzmann 77 --eta-exph full -o thermal_77K_eta.npz
+\end{cmd}
+\step{The exciton part of $-i\,G^<_{\mathbf{k}}(\omega)$ in thermal equilibrium: Boltzmann occupations at $T$ on the states of the
+snapshot, each line broadened by its exciton--phonon scattering width at $T$ (\texttt{fwhm\_exph0}, saved by \texttt{bte}).
+The refined out-rates take almost all the time of a \texttt{bte} run and only their Bose factors depend on $T$, so \texttt{--temps}
+computes them for every temperature in one pass, one file per $T$; each temperature then needs one short \texttt{bte} run
+(the dynamics are not used) and one \texttt{arpes} run.
+\texttt{scripts/glesser} draws the maps: \texttt{glesser\_T.py} one curve per temperature at one $\mathbf{k}$ or summed over the zone,
+\texttt{glesser\_k.py} one curve per $\mathbf{k}$ from the replica momentum along a segment of the path, one panel per temperature.}
+{Every archive of the zone, \texttt{hw\_fine.npy}; \texttt{SAVE}, the BSE, \texttt{ndb.QP}.}
+{\texttt{outrates\_<T>K.npz}; one map per temperature (\texttt{I} on the mesh, \texttt{I\_fine} on the path).}
+{\texttt{--outrates} gives the same rates as a \texttt{bte} run that refines them itself; the replica at the exciton momentum
+lies below the conduction band by the binding energy and broadens with $T$.}
 
 % =====================================================================
 \section{The run report}\label{sec:report}
@@ -372,6 +420,7 @@ dvscf files of 0 bytes after a \texttt{ph.x} restart & \texttt{recover} trusted 
 Fractional parities in a ring of $\bQ$ & mixed near-degenerate states of opposite parity & \texttt{parity --deg-tol}, \texttt{selection-rule --rotate}\\
 Width at a band minimum far too small & the acoustic channel inside the first cell is missing & \texttt{--acoustic-model q2} (\texttt{linewidth}) or \texttt{shell} (\texttt{lineshape}, \texttt{bte})\\
 Band widths too steep near crossings & global Fourier interpolation rings & \texttt{--band-interp local} (default)\\
+Width of a bright exciton at $\Gamma$ too large, acoustic step at $E_A$ & the exchange onset of the bright doublet missed inside the first cell (parabola through the first shell) & \texttt{--bright-exchange S0 --bright-states I J --alat A}\\
 \texttt{matdyn} outputs broken after \texttt{cat} & a header and cumulative distances per chunk & \texttt{xphd matdyn-merge}\\
 $\varepsilon_2$ line much narrower than its width at $E_A$ & one-shot $\Sigma$ at the band bottom & \texttt{lineshape --final-width sc} (default)\\
 yambopy ``open-shell'' error reading \texttt{ndb.dipoles} & band count when the first band is not 1 & \texttt{xphd dipoles}\\

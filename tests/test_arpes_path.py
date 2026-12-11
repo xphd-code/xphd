@@ -236,6 +236,30 @@ def test_driver_end_to_end(monkeypatch, tmp_path):
     assert np.isclose(np.diff(d["xt_fine"])[1] / np.diff(d["xt_fine"])[0],
                       1 / np.sqrt(3))
 
+    vp = d["eps_v_path"]
+    pts = d["k_fine"]
+    assert vp.shape == (len(d["x_fine"]), nv)
+    assert list(d["vbands"]) == [2, 3]
+    assert np.allclose(vp, interp_matrix(kf, pts) @ ev, atol=1e-12)
+    dk = pts[:, None, :2] - kf[None, :, :2]
+    dk -= np.rint(dk)
+    hit, node = np.nonzero(np.linalg.norm(dk, axis=-1) < 1e-9)
+    assert len(hit) >= 2
+    assert np.allclose(vp[hit], ev[node], atol=1e-12)
+
+
+def test_interpolated_valence_band_converges_with_the_mesh():
+    """eps_v_path is interp_matrix @ eps_v: on the 24x24 mesh of the runs it follows a smooth
+    band along the path to a few meV, near its maximum too, where the mesh points alone would
+    draw a polygon."""
+    pts, _, _ = fine_path(["M", "K", "G", "K'", "M"], HEX, 600)
+    err = []
+    for n in (12, 24):
+        kf = mesh(n)
+        err.append(np.abs(interp_matrix(kf, pts) @ band(kf) - band(pts)).max())
+    assert err[1] < err[0] / 4
+    assert err[1] < 0.01
+
 
 def test_dispersion_is_exact_at_mesh_points():
     kf = mesh(12)

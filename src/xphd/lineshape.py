@@ -174,7 +174,7 @@ def parity_at_q(path, archive, e_tol=2e-3):
 def sigma_matrix(archive, omega, T, hw_fine=None, refine=1, flat_width=None,
                  acoustic_cut=1e-4, band_interp="local", acoustic_model="none",
                  acoustic_scaling="none", parity=None, prune=True, method="sweep",
-                 cells="hex", verbose=True):
+                 cells="hex", exchange=None, verbose=True):
     """Full Sigma_{S lambda}(omega) at the archive's Q (= 0)."""
     if not archive.has("G"):
         raise ValueError("needs the COMPLEX G_grid; |G|^2 alone cannot give "
@@ -203,6 +203,10 @@ def sigma_matrix(archive, omega, T, hw_fine=None, refine=1, flat_width=None,
     E_m_c = archive.grid("E_m")
     hw_c = np.asarray(archive.grid("hw"), float)
     E_m = fine_band(E_m_c, r, band_interp, cells=cells)
+    if exchange is not None and r > 1:
+        from .exchange import correct
+        E_m, _ = correct(E_m, E_m_c, exchange, offset=archive.Q_red[:2], parity=parity,
+                         verbose=verbose, label="final states")
     hw = (np.asarray(hw_fine, float).reshape(N1, N2, nmod)
           if hw_fine is not None else fourier_refine(hw_c, r))
 
@@ -512,7 +516,7 @@ def lineshape_metrics(omega, y, frac=0.5):
 
 
 def bright_window(E_bare, dipoles, omega, frac=1e-2, gap=0.02, below=0.25):
-    """(lo, hi, members): the window around the lowest bright multiplet."""
+    """(lo, hi, members): the window around the lowest bright degenerate set."""
     E = np.asarray(E_bare, float)
     a2 = np.abs(np.asarray(dipoles)) ** 2
     br = np.nonzero(a2 >= frac * a2.max())[0]
@@ -548,7 +552,7 @@ def peak_metrics(sm, dipoles, window, eta=1e-5, n=4001, max_zoom=6, resolve=200)
 
 
 def onshell(sm, members, diagonal=False):
-    """Width and shift of a bright multiplet evaluated AT its bare energy."""
+    """Width and shift of a bright degenerate set evaluated AT its bare energy."""
     mem = list(members)
     E_A = float(np.mean(np.asarray(sm.E_bare, float)[mem]))
     S = sm.at([E_A])[0]
@@ -646,9 +650,9 @@ def symmetry_report(sm, chi0=None, deg_tol=1e-4, verbose=True, top=3):
         v = float(np.abs(dev).max())
         per.append((g, v))
         worst = max(worst, v)
-    out["multiplet"] = worst / scale
+    out["degenerate set"] = worst / scale
     out["groups"] = [g for g in groups if len(g) > 1]
-    out["per_multiplet"] = per
+    out["per_group"] = per
     off = np.abs(S).max(axis=0)
     off[d, d] = 0.0
     iu = np.triu_indices(ne, 1)
@@ -660,8 +664,8 @@ def symmetry_report(sm, chi0=None, deg_tol=1e-4, verbose=True, top=3):
         if "parity" in out:
             print(f"    |Sigma| between opposite sigma_h parities: "
                   f"{out['parity']:.2e} of it (0 by symmetry)")
-        print(f"    degenerate blocks differ from c*1 by {out['multiplet']:.2e} of it "
-              f"(0 by Schur; {len(out['groups'])} multiplets)")
+        print(f"    degenerate blocks differ from c*1 by {out['degenerate set']:.2e} of it "
+              f"(0 by Schur; {len(out['groups'])} degenerate sets)")
         for g, v in per:
             print(f"      states {[k + 1 for k in g]} at {E[g[0]]:.4f} eV: "
                   f"{v * 1e3:.3f} meV")

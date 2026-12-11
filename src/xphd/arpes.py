@@ -461,23 +461,39 @@ def _snapshot_states(d, kf, nS):
 DEG_TOL = 1e-4
 
 
-def multiplets_by_k(E_k, tol=DEG_TOL):
-    """{k: [index lists]} of the degenerate multiplets (more than one state) at each point of
-    the zone, from the energies E_k (nk, nS); see bte.degenerate_multiplets."""
-    from .bte import degenerate_multiplets
+def groups_by_k(E_k, tol=DEG_TOL):
+    """{k: [index lists]} of the degenerate sets (more than one state) at each point of the
+    zone, from the energies E_k (nk, nS); see bte.degenerate_groups."""
+    from .bte import degenerate_groups
     out = {}
     if not tol or tol <= 0:
         return out
     E_k = np.asarray(E_k, float)
     for k in range(len(E_k)):
-        gs = [g for g in degenerate_multiplets(E_k[k], tol) if len(g) > 1]
+        gs = [g for g in degenerate_groups(E_k[k], tol) if len(g) > 1]
         if gs:
             out[k] = gs
     return out
 
 
+def _snapshot_weights(d, time=None, boltzmann=None):
+    """(weights of every state of a snapshot, index of the snapshot used or None): the
+    populations at the snapshot nearest `time`, or, with `boltzmann` = T (K), the Boltzmann
+    distribution at T over the snapshot's own states (its energies E) -- the thermal gas on
+    the states the transport kept, e.g. the refined states of a windowed run."""
+    if boltzmann is not None:
+        if "E" not in d.files:
+            raise SystemExit("--boltzmann needs the state energies E in the snapshot "
+                             "(xphd bte writes them)")
+        E = np.asarray(d["E"], float)
+        kT = 8.617333262e-5 * float(boltzmann)
+        return np.exp(-(E - E.min()) / max(kT, 1e-12)), None
+    it = int(np.argmin(np.abs(d["t"] - time)))
+    return np.asarray(d["F"][it], float), it
+
+
 def populations(kf, kidx, E_ibz, T=None, snaps=None, time=None,
-                return_total=False, deg_tol=DEG_TOL):
+                return_total=False, deg_tol=DEG_TOL, boltzmann=None):
     """N[i, S] on the full zone: thermal at T, or a transport snapshot, normalised to a sum of
     one."""
     nk, nS = len(kf), E_ibz.shape[1]
@@ -488,18 +504,18 @@ def populations(kf, kidx, E_ibz, T=None, snaps=None, time=None,
         N = np.exp(-(Ef - Ef.min()) / max(kT, 1e-12))
         return (N / N.sum(), None) if return_total else N / N.sum()
     d = np.load(snaps)
-    it = int(np.argmin(np.abs(d["t"] - time)))
-    F = d["F"][it]
+    F, it = _snapshot_weights(d, time, boltzmann)
     idx, band, keep, windowed = _snapshot_states(d, kf, nS)
     np.add.at(N, (idx[keep], band[keep]), F[keep])
-    man = multiplets_by_k(np.asarray(E_ibz, float)[kidx][:, :nS], deg_tol)
+    man = groups_by_k(np.asarray(E_ibz, float)[kidx][:, :nS], deg_tol)
     for k, gs in man.items():
         for g in gs:
             N[k, g] = N[k, g].mean()
-    print(f"   snapshot t = {d['t'][it]:.1f} fs: "
-          f"{keep.sum()} of {len(F)} states within the {nS} kept per Q"
+    print((f"   snapshot t = {d['t'][it]:.1f} fs: " if it is not None else
+           f"   Boltzmann at {float(boltzmann):g} K over the snapshot's states: ")
+          + f"{keep.sum()} of {len(F)} states within the {nS} kept per Q"
           + (" (refined states summed at their parent BSE-mesh point)" if windowed else "")
-          + (f"; shared within {sum(len(g) for g in man.values())} degenerate multiplets "
+          + (f"; shared within {sum(len(g) for g in man.values())} degenerate sets "
              f"at {len(man)} k" if man else ""))
     tot = float(N.sum())
     if return_total:
@@ -512,6 +528,74 @@ def populations(kf, kidx, E_ibz, T=None, snaps=None, time=None,
             tot *= float(c[0] * c[1]) / float(m[0] * m[1])
         return N / max(float(N.sum()), 1e-300), tot
     return N / max(tot, 1e-300)
+
+
+def refined_states(snaps, kf, nS, time=None, boltzmann=None, eta=None):
+    """The states of a windowed snapshot (xphd bte --window), one by one, to be drawn each at
+    its OWN momentum rather than summed at its parent point."""
+    d = np.load(snaps)
+    idx, band, keep, windowed = _snapshot_states(d, kf, nS)
+    Qr = np.asarray(d["Q_red"], float)[:, :2]
+    Qc = np.asarray(d["Q_coarse_red"] if windowed else d["Q_red"], float)[:, :2]
+    delta = Qr - Qc
+    delta -= np.rint(delta)
+    F, it = _snapshot_weights(d, time, boltzmann)
+    E = np.asarray(d["E"], float) if "E" in d.files else None
+    G = None
+    if eta:
+        key = "fwhm_exph_t" if (eta == "full" and boltzmann is None) else "fwhm_exph0"
+        if key not in d.files:
+            raise SystemExit(f"--eta-exph: {snaps} carries no {key}")
+        G = np.clip(np.asarray(d[key][it] if key == "fwhm_exph_t" else d[key], float),
+                    0.0, None)[keep]
+    Fk = F[keep]
+    return dict(k=idx[keep], band=band[keep], delta=delta[keep],
+                E=None if E is None else E[keep], F=Fk / max(float(Fk.sum()), 1e-300),
+                G=G, t=np.nan if it is None else float(d["t"][it]),
+                windowed=windowed)
+
+
+def _member_envelope(p, S, kidx, smap, Walls, E_ibz, nS, deg_tol, cache, deg_cache):
+    """(nk, nv) sum_c |A|^2 of state S at the full-zone point p, as photoemitted (row = electron
+    momentum): the representative's, carried by the star map, averaged over the degenerate
+    set S belongs to (the BSE basis inside a set is arbitrary, and so is how each member
+    spreads over the zone)."""
+    key = (p, S)
+    if key not in cache:
+        j = int(kidx[p])
+        if j not in deg_cache:
+            from .bte import degenerate_groups
+            gs = degenerate_groups(np.asarray(E_ibz[j][:nS], float), deg_tol) \
+                if deg_tol and deg_tol > 0 else [[s] for s in range(nS)]
+            deg_cache[j] = {s: list(g) for g in gs for s in g}
+        grp = deg_cache[j].get(S, [S])
+        W = np.mean([Walls[j][s] for s in grp], axis=0)
+        cache[key] = W[smap[p]]
+    return cache[key]
+
+
+def _shifted_valence(kf, eps_v, delta, cache):
+    """(nk, nv) eps_v at k - delta for every mesh k, by the path's bicubic interpolation (exact
+    for delta = 0)."""
+    dl = np.asarray(delta, float)[:2]
+    key = tuple(np.round(dl, 12))
+    if key not in cache:
+        if not np.any(dl):
+            cache[key] = np.asarray(eps_v, float)
+        else:
+            cache[key] = interp_matrix(kf, np.asarray(kf, float)[:, :2] - dl) @ eps_v
+    return cache[key]
+
+
+def _minus_q(kf, p, cache):
+    """Index of k - Q_p for every k (excsym.shift_map's pairing)."""
+    if p not in cache:
+        from .excsym import shift_map
+        kq, w = shift_map(kf, kf[p])
+        if kq is None:
+            raise SystemExit(f"k - Q leaves the grid ({w:.1e})")
+        cache[p] = kq
+    return cache[p]
 
 
 def lorentz_convolve(I, omega, fwhm):
@@ -530,7 +614,8 @@ def lorentz_convolve(I, omega, fwhm):
     return fftconvolve(I, L.reshape(shape), mode="same", axes=-1)
 
 
-def exph_fwhm(kf, nS, snaps, time, mode="full", E_k=None, deg_tol=DEG_TOL):
+def exph_fwhm(kf, nS, snaps, time, mode="full", E_k=None, deg_tol=DEG_TOL,
+              boltzmann=None):
     """(nk, nS) exciton-phonon linewidth (FWHM, eV) of every state, from a snapshot of `xphd
     bte`, placed as `populations` places the occupations."""
     d = np.load(snaps)
@@ -539,18 +624,20 @@ def exph_fwhm(kf, nS, snaps, time, mode="full", E_k=None, deg_tol=DEG_TOL):
         raise SystemExit(f"--eta-exph: {snaps} carries no {key}. Snapshots from xphd bte "
                          f"before 2.0.0.dev0 (22 Oct 2026) do not save the linewidths: "
                          f"rerun xphd bte with the same arguments")
-    it = int(np.argmin(np.abs(d["t"] - time)))
+    if boltzmann is not None:
+        key, mode = "fwhm_exph0", "dilute"
+    Fw, it = _snapshot_weights(d, time, boltzmann)
     g = np.asarray(d[key][it] if mode == "full" else d[key], float)
     idx, band, keep, _ = _snapshot_states(d, kf, nS)
     at = (idx[keep], band[keep])
     G = np.zeros((len(kf), nS))
     cnt = np.zeros_like(G)
     np.add.at(cnt, at, 1.0)
-    man = multiplets_by_k(E_k, deg_tol) if E_k is not None else {}
+    man = groups_by_k(E_k, deg_tol) if E_k is not None else {}
     if cnt.max() <= 1 and not man:
         G[at] = g[keep]
     else:
-        w = np.asarray(d["F"][it], float)[keep]
+        w = Fw[keep]
         num, den, plain = np.zeros_like(G), np.zeros_like(G), np.zeros_like(G)
         np.add.at(num, at, w * g[keep])
         np.add.at(den, at, w)
@@ -807,7 +894,7 @@ def main(argv=None):
     p.add_argument("--deg-tol", type=float, default=DEG_TOL,
                    help="eV: with --snapshots, states of one Q closer than this share "
                         "their occupations (and --eta-exph widths) equally, since the "
-                        "BSE solver's basis inside a degenerate multiplet is arbitrary "
+                        "BSE solver's basis inside a degenerate set is arbitrary "
                         "(0: off)")
     p.add_argument("--density", type=float, default=None,
                    help="exciton density, cm^-2, for --valence with --temperature")
@@ -852,6 +939,16 @@ def main(argv=None):
                    help="also integrate the photoemission over a disc of RADIUS "
                         "(1/Angstrom) about POINT (G, K, M, ...), e.g. --box G 0.12; repeat "
                         "for several")
+    p.add_argument("--boltzmann", type=float, default=None, metavar="T",
+                   help="K, with --snapshots: occupy the snapshot's own states with the "
+                        "Boltzmann distribution at T instead of its populations -- a thermal "
+                        "map on the states the transport kept (for a windowed run its refined "
+                        "states, the ones its delay maps draw); --eta-exph then takes the "
+                        "dilute widths fwhm_exph0")
+    p.add_argument("--at-parent", action="store_true",
+                   help="windowed snapshot: sum the refined states at their parent point of "
+                        "the BSE mesh and draw the parent's replica (xphd before 20 Nov "
+                        "2026). Default: each refined state at its own Q, with its own energy")
     p.add_argument("-o", "--out", default="arpes.npz")
     a = p.parse_args(argv)
     if a.sigma <= 0:
@@ -859,6 +956,14 @@ def main(argv=None):
                          "--lorentz-fwhm with a small --sigma under it")
     if a.lorentz_fwhm < 0:
         raise SystemExit("--lorentz-fwhm must be positive (or 0: none)")
+    if a.boltzmann is not None:
+        if not a.snapshots:
+            raise SystemExit("--boltzmann occupies the states of a snapshot: give --snapshots "
+                             "(for the BSE mesh alone, --temperature)")
+        if a.times:
+            raise SystemExit("--boltzmann makes one thermal map: drop --times")
+        if a.boltzmann <= 0:
+            raise SystemExit("--boltzmann: a temperature in K, above 0")
     if a.eta_exph and not a.snapshots:
         raise SystemExit("--eta-exph takes the linewidths from a snapshot of xphd bte: "
                          "give --snapshots")
@@ -899,7 +1004,7 @@ def main(argv=None):
                          f"({len(kf)}, {A_ibz[0].shape[2]})")
 
     import os
-    times = [a.time]
+    times = [np.nan] if a.boltzmann is not None else [a.time]
     if a.times:
         if not a.snapshots:
             raise SystemExit("--times needs --snapshots")
@@ -954,7 +1059,20 @@ def main(argv=None):
     vbm = float(eps_v.max())
     E_path = None if interp is None else interp @ E_full
     nv_, nc_ = A_ibz[0].shape[2], A_ibz[0].shape[3]
-    T_map = a.temperature if a.temperature is not None else float(np.load(a.snapshots)["T"])
+    T_map = (a.temperature if a.temperature is not None else a.boltzmann
+             if a.boltzmann is not None else float(np.load(a.snapshots)["T"]))
+    refined = False
+    if a.snapshots:
+        with np.load(a.snapshots) as z:
+            refined = "Q_coarse_red" in z.files and not a.at_parent
+            if "Q_coarse_red" in z.files:
+                print("windowed snapshot: " + (
+                    "each refined state at its own Q, with its own energy (hole at k - Q_i, "
+                    "the parent's envelope, averaged over its degenerate set)" if refined else
+                    "refined states summed at their parent point of the BSE mesh (--at-parent)")
+                    + ("" if not refined or "E" in z.files else
+                       "; the snapshot has no energies: the parents' are used"))
+    env_cache, eps_cache, kmq_cache, deg_cache = {}, {}, {}, {}
     inv = 1.0 / (2.0 * a.sigma ** 2)
 
     shifts, Walls = [], []
@@ -997,7 +1115,10 @@ def main(argv=None):
     for it, t in enumerate(times):
         verbose = it == 0 or not many
         N, N_snap = populations(kf, kidx, E_ibz, T=a.temperature, snaps=a.snapshots,
-                                time=t, return_total=True, deg_tol=a.deg_tol)
+                                time=t, return_total=True, deg_tol=a.deg_tol,
+                                boltzmann=a.boltzmann)
+        R = (refined_states(a.snapshots, kf, a.nstates, time=t, boltzmann=a.boltzmann,
+                            eta=a.eta_exph) if refined else None)
         N_tot = None
         if a.valence:
             area = a.cell_area if a.cell_area is not None else cell_area_nm2(ylat)
@@ -1031,58 +1152,109 @@ def main(argv=None):
         if a.eta_exph:
             G, nneg = exph_fwhm(kf, a.nstates, a.snapshots, t, a.eta_exph,
                                 E_k=np.asarray(E_ibz, float)[kidx][:, :a.nstates],
-                                deg_tol=a.deg_tol)
+                                deg_tol=a.deg_tol, boltzmann=a.boltzmann)
             G *= a.eta_scale
-        used = skipped = 0
-        tasks, spread = [], 0.0
-        for j in range(n_ibz):
-            members = np.where(kidx == j)[0]
-            wj = N[members]
-            if wj.sum() <= 0:
-                continue
-            for S in range(a.nstates):
-                keep_m = [(int(i), float(n)) for i, n in zip(members, wj[:, S])
-                          if n > a.min_occ * nmax]
-                skipped += int(np.sum((wj[:, S] > 0)
-                                      & (wj[:, S] <= a.min_occ * nmax)))
-                if not keep_m:
+        if R is None:
+            used = skipped = 0
+            tasks, spread = [], 0.0
+            for j in range(n_ibz):
+                members = np.where(kidx == j)[0]
+                wj = N[members]
+                if wj.sum() <= 0:
                     continue
-                used += len(keep_m)
-                gam = 0.0
-                if G is not None:
-                    nn = np.array([n for _, n in keep_m])
-                    gg = G[[i for i, _ in keep_m], S]
-                    gam = float(nn @ gg / nn.sum())
-                    if gam > 0:
-                        spread = max(spread, float((gg.max() - gg.min()) / gam))
-                tasks.append((gam, j, S, [(n, smap[i]) for i, n in keep_m]))
-        if G is not None:
-            tasks.sort(key=lambda x: x[0])
-            shapes = [I.shape] + ([I_fine.shape] if I_fine is not None else []) \
-                + [Ib.shape for Ib in I_box]
-            acc = LorentzBins(omega, shapes)
-        for gam, j, S, mem in tasks:
-            kplusQ, Wall = shifts[j], Walls[j]
-            H = E_ibz[j][S] + eps_v[kplusQ]
+                for S in range(a.nstates):
+                    keep_m = [(int(i), float(n)) for i, n in zip(members, wj[:, S])
+                              if n > a.min_occ * nmax]
+                    skipped += int(np.sum((wj[:, S] > 0)
+                                          & (wj[:, S] <= a.min_occ * nmax)))
+                    if not keep_m:
+                        continue
+                    used += len(keep_m)
+                    gam = 0.0
+                    if G is not None:
+                        nn = np.array([n for _, n in keep_m])
+                        gg = G[[i for i, _ in keep_m], S]
+                        gam = float(nn @ gg / nn.sum())
+                        if gam > 0:
+                            spread = max(spread, float((gg.max() - gg.min()) / gam))
+                    tasks.append((gam, j, S, [(n, smap[i]) for i, n in keep_m]))
+            if G is not None:
+                tasks.sort(key=lambda x: x[0])
+                shapes = [I.shape] + ([I_fine.shape] if I_fine is not None else []) \
+                    + [Ib.shape for Ib in I_box]
+                acc = LorentzBins(omega, shapes)
+            for gam, j, S, mem in tasks:
+                kplusQ, Wall = shifts[j], Walls[j]
+                H = E_ibz[j][S] + eps_v[kplusQ]
+                if a.valence:
+                    Wc = np.sum(np.abs(A_ibz[j][S]) ** 2, axis=1)
+                    dh, de = carrier_occupations(Wall[S], Wc, kplusQ, mem, len(kf))
+                    fh += dh
+                    fe += de
+                Im, Ip = exciton_spectra(Wall[S], H, mem, omega, a.sigma, interp)
+                Ibs = [np.zeros_like(Ib) for Ib in I_box]
+                for (_, _, B), Ib in zip(boxes, Ibs):
+                    for n, km in mem:
+                        Wp = np.clip(B @ Wall[S][km], 0.0, None)
+                        _add_gaussians(Ib, n * Wp, B @ H[km], omega, inv)
+                if G is None:
+                    I += Im
+                    if Ip is not None:
+                        I_fine += Ip
+                    for Ib, x in zip(I_box, Ibs):
+                        Ib += x
+                else:
+                    acc.add(gam, [Im] + ([Ip] if Ip is not None else []) + Ibs)
+        else:
+            spread = 0.0
+            Fi = R["F"]
+            Ei = (R["E"] if R["E"] is not None
+                  else np.asarray(E_ibz, float)[kidx[R["k"]], R["band"]])
+            Gi = None if R["G"] is None else R["G"] * a.eta_scale
+            fmax = float(Fi.max()) if len(Fi) else 0.0
+            sel = np.nonzero(Fi > a.min_occ * fmax)[0]
+            skipped = int(np.sum((Fi > 0) & (Fi <= a.min_occ * fmax)))
+            used = len(sel)
+            order = sel if Gi is None else sel[np.argsort(Gi[sel], kind="stable")]
+            if Gi is not None:
+                shapes = [I.shape] + ([I_fine.shape] if I_fine is not None else []) \
+                    + [Ib.shape for Ib in I_box]
+                acc = LorentzBins(omega, shapes)
+            ident = np.arange(len(kf))
+            for i in order:
+                pk, S = int(R["k"][i]), int(R["band"][i])
+                W = _member_envelope(pk, S, kidx, smap, Walls, E_ibz, a.nstates, a.deg_tol,
+                                     env_cache, deg_cache)
+                H = Ei[i] + _shifted_valence(kf, eps_v, R["delta"][i], eps_cache)[
+                    _minus_q(kf, pk, kmq_cache)]
+                Im, Ip = exciton_spectra(W, H, [(float(Fi[i]), ident)], omega, a.sigma, interp)
+                Ibs = []
+                for (_, _, B), Ib in zip(boxes, I_box):
+                    x = np.zeros_like(Ib)
+                    _add_gaussians(x, float(Fi[i]) * np.clip(B @ W, 0.0, None), B @ H,
+                                   omega, inv)
+                    Ibs.append(x)
+                if Gi is None:
+                    I += Im
+                    if Ip is not None:
+                        I_fine += Ip
+                    for Ib, x in zip(I_box, Ibs):
+                        Ib += x
+                else:
+                    acc.add(float(Gi[i]), [Im] + ([Ip] if Ip is not None else []) + Ibs)
             if a.valence:
-                Wc = np.sum(np.abs(A_ibz[j][S]) ** 2, axis=1)
-                dh, de = carrier_occupations(Wall[S], Wc, kplusQ, mem, len(kf))
-                fh += dh
-                fe += de
-            Im, Ip = exciton_spectra(Wall[S], H, mem, omega, a.sigma, interp)
-            Ibs = [np.zeros_like(Ib) for Ib in I_box]
-            for (_, _, B), Ib in zip(boxes, Ibs):
-                for n, km in mem:
-                    Wp = np.clip(B @ Wall[S][km], 0.0, None)
-                    _add_gaussians(Ib, n * Wp, B @ H[km], omega, inv)
-            if G is None:
-                I += Im
-                if Ip is not None:
-                    I_fine += Ip
-                for Ib, x in zip(I_box, Ibs):
-                    Ib += x
-            else:
-                acc.add(gam, [Im] + ([Ip] if Ip is not None else []) + Ibs)
+                nmax = float(N.max())
+                for j in range(n_ibz):
+                    members = np.where(kidx == j)[0]
+                    for S in range(a.nstates):
+                        mem = [(float(N[i_, S]), smap[i_]) for i_ in members
+                               if N[i_, S] > a.min_occ * nmax]
+                        if mem:
+                            Wc = np.sum(np.abs(A_ibz[j][S]) ** 2, axis=1)
+                            dh, de = carrier_occupations(Walls[j][S], Wc, shifts[j], mem,
+                                                         len(kf))
+                            fh += dh
+                            fe += de
         fw_mean = np.nan
         if G is not None:
             tot = acc.finish()
@@ -1091,6 +1263,8 @@ def main(argv=None):
                 I_fine = tot[1]
             I_box = tot[1 + (I_fine is not None):]
             fw_mean = float((N * G).sum() / max(N.sum(), 1e-300))
+            if R is not None and R["G"] is not None:
+                fw_mean = float(R["F"] @ (R["G"] * a.eta_scale))
             if verbose:
                 print(f"exciton-phonon line widths (--eta-exph {a.eta_exph}"
                       + (f", x {a.eta_scale:g}" if a.eta_scale != 1 else "")
@@ -1119,8 +1293,12 @@ def main(argv=None):
 
         edc_zone = I.mean(axis=0)
         edc_box = np.array([Ib.mean(axis=0) for Ib in I_box]) if boxes else np.zeros((0, len(omega)))
-        dos_occ = occupied_dos(E_full, N, omega_x, a.sigma)
-        E_mean = float((N * E_full).sum() / max(N.sum(), 1e-300))
+        if R is not None and R["E"] is not None:
+            dos_occ = occupied_dos(R["E"], R["F"], omega_x, a.sigma)
+            E_mean = float(R["F"] @ R["E"])
+        else:
+            dos_occ = occupied_dos(E_full, N, omega_x, a.sigma)
+            E_mean = float((N * E_full).sum() / max(N.sum(), 1e-300))
         ser["edc_zone"].append(edc_zone)
         ser["edc_box"].append(edc_box)
         ser["dos_occ"].append(dos_occ)
@@ -1139,7 +1317,9 @@ def main(argv=None):
         I = I / norm
         out = dict(I=I, omega=omega, kf=kf, I_path=I[pidx],
                    path=np.array(a.path), ticks=np.array(ticks),
-                   T=np.array(a.temperature if a.temperature else np.nan),
+                   T=np.array(a.temperature if a.temperature else
+                              a.boltzmann if a.boltzmann else np.nan),
+                   at_parent=np.array(bool(a.at_parent)), refined=np.array(bool(refined)),
                    time=np.array(t), I_norm=np.array(norm),
                    vbm=np.array(vbm), E_exc_min=np.array(float(E_ibz.min())),
                    qp=np.array(bool(a.qp_db) or bool(a.valence_npy)),
@@ -1154,8 +1334,10 @@ def main(argv=None):
                    fwhm_exph=np.zeros((0, 0)) if G is None else G,
                    fwhm_exph_mean=np.array(fw_mean))
         if I_fine is not None:
+            eps_v_path = interp @ eps_v
             out.update(I_fine=I_fine / norm, x_fine=xf, xt_fine=xt, k_fine=pts,
-                       E_path=E_path, N_path=np.clip(interp @ N, 0.0, None))
+                       E_path=E_path, N_path=np.clip(interp @ N, 0.0, None),
+                       eps_v_path=eps_v_path, vbands=np.asarray(vb, int))
             holes = vbm_points(eps_v)
             E1 = E_ibz.min(axis=1)[kidx]
             disp = dispersion_on_path(E1, kf, pts, holes)
@@ -1166,6 +1348,9 @@ def main(argv=None):
                       f"(k = {[tuple(np.round(kf[h, :2], 4)) for h in holes]}): "
                       f"{disp.min():.3f} .. {disp.max():.3f} eV above the valence maximum; "
                       f"saved as E_disp (on the omega axis: E_disp + vbm)")
+                print(f"valence bands {[int(b) + 1 for b in vb]} on the path, interpolated as "
+                      f"the replicas: saved as eps_v_path {eps_v_path.shape} (minus vbm to draw); "
+                      f"top {eps_v_path.max() - vbm:+.4f} eV from the VBM")
         if a.valence:
             fh *= N_tot
             fe *= N_tot

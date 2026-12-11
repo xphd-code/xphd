@@ -48,6 +48,17 @@ def _refine_from(a, arc):
     return hw, r
 
 
+def _exchange(a, r=None):
+    """--bright-exchange as an xphd.exchange.BrightExchange (None without it). r: the
+    refinement, where the command knows it; the correction acts on the refined energies only."""
+    from .exchange import from_args
+    xc = from_args(a)
+    if xc is not None and r is not None and int(r) < 2:
+        raise SystemExit("--bright-exchange acts on the refined energies: give --hw-fine "
+                         "or --refine > 1")
+    return xc
+
+
 def cmd_check(a):
     _archive(a).check()
 
@@ -71,7 +82,7 @@ def cmd_linewidth(a):
     res = compute(arc, a.T, hw_fine=hw, refine=r, scheme=a.scheme,
                   flat_width=a.flat_width, acoustic_cut=a.acoustic_cut,
                   acoustic_model=a.acoustic_model, n_shell=a.n_shell,
-                  band_interp=a.band_interp)
+                  band_interp=a.band_interp, exchange=_exchange(a, r))
     if a.acoustic_model == "none":
         mins = []
         for g in res.groups:
@@ -109,7 +120,8 @@ def cmd_sweep(a):
                 refine=a.refine, scheme=a.scheme, flat_width=a.flat_width,
                 acoustic_cut=a.acoustic_cut, mesh=a.mesh, workers=a.workers,
                 acoustic_model=a.acoustic_model, n_shell=a.n_shell,
-                band_interp=a.band_interp, checkpoint=a.checkpoint)
+                band_interp=a.band_interp, checkpoint=a.checkpoint,
+                exchange=_exchange(a))
     if not parallel.is_root():
         return
     fld.report()
@@ -222,7 +234,8 @@ def cmd_selfenergy(a):
     hw, r = _refine_from(a, arc)
     se = self_energy(arc, a.state - 1, a.T, hw_fine=hw, refine=r,
                      window=(a.window or None), n_omega=a.n_omega,
-                     acoustic_cut=a.acoustic_cut, band_interp=a.band_interp)
+                     acoustic_cut=a.acoustic_cut, band_interp=a.band_interp,
+                     exchange=_exchange(a, r))
     if a.out:
         import numpy as _np
         _np.savez(a.out, omega=se.omega, im=se.im, re=se.re,
@@ -258,18 +271,20 @@ def cmd_lineshape(a):
         if fw_value < 0:
             raise SystemExit("--final-width must be >= 0")
     Ts = [float(t) for t in a.T]
+    xc = _exchange(a, r)
     sms = sigma_matrix(arc, w, Ts, hw_fine=hw, refine=r,
                        acoustic_cut=a.acoustic_cut, band_interp=a.band_interp,
                        acoustic_model=a.acoustic_model,
                        acoustic_scaling=a.acoustic_scaling, parity=par,
-                       cells=a.cells)
+                       cells=a.cells, exchange=xc)
     sym = symmetry_report(sms[-1], None if par is None else par[0])
     out = dict(omega=w, T=_np.array(Ts), E_bare=sms[0].E_bare,
                sigma=_np.stack([s_.sigma for s_ in sms]),
                gamma_diag=_np.stack([s_.gamma_diag() for s_ in sms]),
                acoustic_model=a.acoustic_model, acoustic_scaling=a.acoustic_scaling,
                acoustic_cut=a.acoustic_cut, refine=r, eta=a.eta, cells=a.cells,
-               sym_parity=sym.get("parity", _np.nan), sym_multiplet=sym["multiplet"])
+               sym_parity=sym.get("parity", _np.nan), sym_degenerate=sym["degenerate set"],
+               **({} if xc is None else {k: _np.asarray(v) for k, v in xc.as_meta().items()}))
     if a.bsdb or a.dipoles:
         d = (_np.load(a.dipoles)[: arc.nexc] if a.dipoles
              else read_dipoles(a.bsdb, neigs=arc.nexc))
@@ -279,7 +294,7 @@ def cmd_lineshape(a):
         if a.window:
             lo_w, hi_w = a.window
         E_A = float(_np.mean(sms[0].E_bare[members]))
-        print(f"\n  lowest bright multiplet: states {[m + 1 for m in members]} at "
+        print(f"\n  lowest bright degenerate set: states {[m + 1 for m in members]} at "
               f"{E_A:.4f} eV; peak search in {lo_w:.3f} .. {hi_w:.3f} eV")
         xs = _np.linspace(lo_w, hi_w, a.n_plot)
         keys = ("fwhm_full", "fwhm_diag", "peak_full", "peak_diag", "asym_full",
@@ -434,6 +449,34 @@ def _outrate_mismatch(got, meta, a):
     return diff
 
 
+def cmd_sectors(a):
+    """Sector populations, settling times and the exchange time of a BTE run."""
+    from . import sectors
+    r = sectors.run_analysis(a.snapshots, a.parity, T=a.T, e_tol=a.e_tol, d_tol=a.d_tol,
+                             dmu_tol=a.dmu_tol, separation=a.separation,
+                             gap_floor=a.gap_floor, overlap_level=a.overlap_level,
+                             min_share=a.min_share, dipoles=a.dipoles)
+    out = a.out or os.path.splitext(a.snapshots)[0] + "_sectors.npz"
+    sectors.save_analysis(r, out)
+    print(f"\nwrote {out}")
+
+
+def cmd_sector_flux(a):
+    """Exchange time between the parity sectors and the phonons that carry it."""
+    from . import sectors
+    results, meta = sectors.run_flux(
+        a.pattern, a.parity, a.T, mesh=a.mesh, window=a.window, refine=a.refine,
+        hw_fine=a.hw_fine, band_interp=a.band_interp, acoustic_model=a.acoustic_model,
+        n_shell=a.n_shell, acoustic_scaling=a.acoustic_scaling,
+        acoustic_power=a.acoustic_power, acoustic_cut=a.acoustic_cut, deg_tol=a.deg_tol,
+        flat_width=a.flat_width, bose=a.bose, workers=a.workers, outrates=a.outrates,
+        save=a.save, elph=a.elph, perm=a.perm, names_odd=a.names_odd,
+        names_even=a.names_even, region_radius=a.region_radius, top=a.top, e_tol=a.e_tol,
+        exchange=_exchange(a))
+    sectors.save_flux(results, a.out, meta)
+    print(f"\nwrote {a.out}")
+
+
 def cmd_bte(a):
     """Assemble the collision matrix, inject, propagate, write snapshots."""
     import json
@@ -447,6 +490,18 @@ def cmd_bte(a):
                          f"so --nt 1 keeps only t = 0 although the solver still integrates "
                          f"to --t-end. Use --nt 2 or more (--nt 3001 with --t-end 300000: "
                          f"every 100 fs)")
+    xc = _exchange(a)
+    if xc is not None and a.window is None:
+        raise SystemExit("--bright-exchange acts on the refined energies of --window: "
+                         "give --window")
+    temps = getattr(a, "temps", None)
+    if temps:
+        if a.window is not None or a.outrates or not a.refine_only:
+            raise SystemExit("--temps computes refined out-rates only: give it with "
+                             "--refine-only and --save-outrates, without --window or --outrates")
+        if not a.save_outrates or "{T}" not in a.save_outrates:
+            raise SystemExit("--temps writes one file per temperature: give --save-outrates "
+                             "a name containing {T}, e.g. outrates_{T}K.npz")
     arcs = load_archives(a.pattern, mesh=a.mesh, verbose=root)
     refine_on = bool(a.refine and a.refine > 1) or bool(a.hw_fine)
     bose = a.bose or ("crossing" if a.window is not None else "node")
@@ -481,11 +536,17 @@ def cmd_bte(a):
                   f"{os.path.basename(got.get('hw_fine', '')) or 'none'})")
     elif refine_on:
         ref = bte.refined_out_rates(
-            arcs, a.T, None if (a.hw_fine and a.refine in (None, 1))
+            arcs, temps or a.T, None if (a.hw_fine and a.refine in (None, 1))
             else a.refine, acoustic_cut=a.acoustic_cut, g2_mode=a.scheme,
             hw_fine=a.hw_fine, workers=a.workers, checkpoint=a.checkpoint,
             mem_gb=a.mem_per_task)
-        if root and a.save_outrates:
+        if root and a.save_outrates and temps:
+            names = [a.save_outrates.replace("{T}", f"{t:g}") for t in temps]
+            for t, row, fn in zip(temps, ref, names):
+                _np.savez(fn, out=row, meta=json.dumps(dict(meta, T=float(t))))
+            print(f"wrote {len(names)} files, one per temperature: {names[0]}"
+                  + (f" .. {names[-1]}" if len(names) > 1 else ""))
+        elif root and a.save_outrates:
             _np.savez(a.save_outrates, out=ref, meta=json.dumps(meta))
             print(f"wrote {a.save_outrates}")
     elif a.refine_only:
@@ -502,7 +563,7 @@ def cmd_bte(a):
             checkpoint=a.checkpoint, mem_gb=a.mem_per_task, out_ref=ref,
             plan_only=a.plan, acoustic_scaling=a.acoustic_scaling,
             acoustic_power=a.acoustic_power, parity=par, deg_tol=a.deg_tol,
-            verbose=root)
+            exchange=xc, verbose=root)
         if a.plan:
             return
 
@@ -663,6 +724,10 @@ def main(argv=None):
                         "pdf, txt or both to choose)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    def _exchange_args(sp):
+        from .exchange import add_arguments
+        add_arguments(sp)
+
     def archive_arg(sp):
         sp.add_argument("npz")
         sp.add_argument("--mesh", type=int, nargs=2, default=None)
@@ -716,6 +781,7 @@ def main(argv=None):
     s.add_argument("--per-mode", action="store_true",
                    help="also print linewidths by phonon branch; with a text "
                         "-o, write <stem>_modes.txt as well")
+    _exchange_args(s)
     s.set_defaults(func=cmd_linewidth)
 
     s = sub.add_parser("sweep", help="linewidths at every Q in the zone")
@@ -750,6 +816,7 @@ def main(argv=None):
                         "fourier: the global interpolant, which rings from "
                         "every band crossing -- at GaN's K minimum it made the "
                         "band 34%% too steep. Reproduces earlier results")
+    _exchange_args(s)
     s.set_defaults(func=cmd_sweep)
 
     s = archive_arg(sub.add_parser(
@@ -773,6 +840,7 @@ def main(argv=None):
     s.add_argument("--band-interp", choices=("local", "fourier"),
                    default="local",
                    help="exciton-energy refinement, as in xphd linewidth")
+    _exchange_args(s)
     s.set_defaults(func=cmd_selfenergy)
 
     s = archive_arg(sub.add_parser(
@@ -814,7 +882,7 @@ def main(argv=None):
                    help="eV, added to every width; keep it far below the narrowest")
     s.add_argument("--window", type=float, nargs=2, default=None,
                    help="eV, where to look for the A peak (default: from the lowest "
-                        "bright multiplet to half way to the next)")
+                        "bright degenerate set to half way to the next)")
     s.add_argument("--n-plot", type=int, default=4001,
                    help="points of the saved eps_2 curves")
     s.add_argument("--final-width", default="sc",
@@ -833,6 +901,7 @@ def main(argv=None):
     s.add_argument("--band-interp", choices=("local", "fourier"),
                    default="local",
                    help="exciton-energy refinement, as in xphd linewidth")
+    _exchange_args(s)
     s.set_defaults(func=cmd_lineshape)
 
     s = sub.add_parser("bte", help="real-time Boltzmann transport")
@@ -871,11 +940,11 @@ def main(argv=None):
                         "--parity), carried down by --acoustic-scaling")
     s.add_argument("--parity", default=None,
                    help="parity.npz of the exciton states (Q_red, chi, E): needed by "
-                        "--window --acoustic-model shell; with it, degenerate "
-                        "multiplets (--deg-tol) never join opposite parities")
+                        "--window --acoustic-model shell; with it, "
+                        "degenerate sets (--deg-tol) never join opposite parities")
     s.add_argument("--deg-tol", type=float, default=1e-4,
-                   help="eV: states of one Q closer than this form a degenerate "
-                        "multiplet, over which the couplings are averaged, so the "
+                   help="eV: states of one Q closer than this form a "
+                        "degenerate set, over which the couplings are averaged, so the "
                         "populations do not depend on the basis the BSE solver "
                         "picked inside it (0: off)")
     s.add_argument("--n-shell", type=int, default=3,
@@ -943,6 +1012,11 @@ def main(argv=None):
     s.add_argument("--outrates", metavar="FILE", default=None,
                    help="read refined out-rates written by --save-outrates "
                         "instead of computing them; settings are checked")
+    s.add_argument("--temps", type=float, nargs="+", default=None, metavar="K",
+                   help="refined out-rates at all these temperatures in one pass "
+                        "(only the Bose factors depend on T): with --refine-only and "
+                        "--save-outrates NAME containing {T}, one file per T, each "
+                        "read back by --T T --outrates")
     s.add_argument("--jac", choices=("analytic", "fd"), default="analytic",
                    help="Jacobian for the stiff solver. analytic: exact and "
                         "O(n^2); fd: finite differences, O(n^3), as before "
@@ -958,7 +1032,86 @@ def main(argv=None):
                         "colour each state by the phonon mode filling it. "
                         "Costs 2*nmodes matrices of nstates^2 in float32.")
     s.add_argument("--snapshots", default=None)
+    _exchange_args(s)
     s.set_defaults(func=cmd_bte)
+
+    s = sub.add_parser("sectors", help="mirror-parity sectors of a BTE run: settling and exchange")
+    s.add_argument("snapshots", help="snapshots from xphd bte --snapshots (with or without --window)")
+    s.add_argument("--parity", required=True,
+                   help="parity.npz from xphd parity on the same BSE, --nstates at least the "
+                        "BTE's states per Q")
+    s.add_argument("--T", type=float, default=None,
+                   help="lattice temperature, K (default: the run's own)")
+    s.add_argument("--d-tol", type=float, default=0.02,
+                   help="a sector counts as internally Boltzmann below this divergence D")
+    s.add_argument("--dmu-tol", type=float, default=0.1,
+                   help="the sectors count as equilibrated below this |dmu|/kT")
+    s.add_argument("--separation", type=float, default=3.0,
+                   help="t_x / t_in from which the relaxation counts as two-stage")
+    s.add_argument("--gap-floor", type=float, default=1e-2,
+                   help="tau_x fit: the part of the run where |odd share - Boltzmann| exceeds this")
+    s.add_argument("--overlap-level", type=float, default=0.99,
+                   help="threshold of Chan et al.'s overlap measure")
+    s.add_argument("--min-share", type=float, default=1e-3,
+                   help="a sector holding less than this share is not analysed")
+    s.add_argument("--e-tol", type=float, default=2e-3,
+                   help="eV; matched states of the two files must agree in energy to this")
+    s.add_argument("--dipoles", default=None,
+                   help="exc_dipoles.npy from xphd dipoles on the same BSE: adds the "
+                        "polarization of the light-cone emission, I_z / I_par against time, "
+                        "which equals exp(dmu/kT) times its equilibrium value once both "
+                        "sectors are internally Boltzmann")
+    s.add_argument("-o", "--out", default=None,
+                   help="time series and times (default <snapshots>_sectors.npz)")
+    s.set_defaults(func=cmd_sectors)
+
+    s = sub.add_parser("sector-flux",
+                       help="which phonons carry excitons between the parity sectors")
+    s.add_argument("pattern", help="glob of the archives the BTE ran on, e.g. 'GI_ExcPh_Q*.npz'")
+    s.add_argument("--parity", required=True, help="parity.npz, as for xphd sectors")
+    s.add_argument("--T", type=float, nargs="+", default=[77.0], help="temperatures, K")
+    s.add_argument("--mesh", type=int, nargs=2, default=None)
+    s.add_argument("--window", type=float, default=None, metavar="EV",
+                   help="the matrix on the refined mesh for the states within EV of the "
+                        "minimum, as xphd bte --window (needs --hw-fine or --refine); "
+                        "default: the mesh matrix, rescaled with --outrates")
+    s.add_argument("--refine", type=int, default=1)
+    s.add_argument("--hw-fine", default=None)
+    s.add_argument("--band-interp", choices=("local", "fourier"), default="local")
+    s.add_argument("--acoustic-model", choices=("none", "q2", "shell"), default="none")
+    s.add_argument("--n-shell", type=int, default=3)
+    s.add_argument("--acoustic-scaling", choices=("none", "omega", "power"), default="none")
+    s.add_argument("--acoustic-power", type=float, default=None)
+    s.add_argument("--acoustic-cut", type=float, default=1e-4)
+    s.add_argument("--deg-tol", type=float, default=1e-4)
+    s.add_argument("--flat-width", type=float, default=None)
+    s.add_argument("--bose", choices=("node", "crossing"), default=None,
+                   help="default: node for the mesh matrix, crossing with --window")
+    s.add_argument("--workers", type=int, default=1)
+    s.add_argument("--outrates", nargs="+", default=None, metavar="FILE",
+                   help="mesh matrix only: the refined out-rates of the BTE run, one file "
+                        "per temperature in the order of --T (xphd bte --save-outrates)")
+    s.add_argument("--save", default=None,
+                   help="yambo SAVE: the lattice, for the zone regions (G, K, K', M) and "
+                        "the atom permutation")
+    s.add_argument("--elph", default=None,
+                   help="ndb.elph behind the archives: phonon parity, w_z, L and names "
+                        "(needs --save)")
+    s.add_argument("--perm", type=int, nargs="+", default=None,
+                   help="sigma_h atom permutation by hand, e.g. 0 2 1 (default: from --save)")
+    s.add_argument("--names-odd", nargs="+", default=None,
+                   help="names of the odd branches by energy rank, e.g. ZA E'' E'' A2'' "
+                        "(MoS2); default ZA, then odd2, odd3, ...")
+    s.add_argument("--names-even", nargs="+", default=None,
+                   help="names of the even branches by energy rank, e.g. TA LA E' E' A1'; "
+                        "default TA LA, then even3, ... (TA/LA told apart by L)")
+    s.add_argument("--region-radius", type=float, default=0.12,
+                   help="zone regions, in units of |b|")
+    s.add_argument("--top", type=int, default=10, help="transitions listed")
+    s.add_argument("--e-tol", type=float, default=2e-3)
+    s.add_argument("-o", "--out", default="sector_flux.npz")
+    _exchange_args(s)
+    s.set_defaults(func=cmd_sector_flux)
 
     s = sub.add_parser("hpc-info",
                        help="ranks, nodes, cores, BLAS threads and memory "

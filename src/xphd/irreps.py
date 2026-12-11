@@ -25,9 +25,9 @@ def main(argv=None):
                    help="any of: " + ", ".join(sorted(HIGH_SYMMETRY)))
     p.add_argument("--nstates", type=int, default=15)
     p.add_argument("--deg-tol", type=float, default=5e-3,
-                   help="eV; states closer than this form one multiplet")
+                   help="eV; states closer than this form one degenerate set")
     p.add_argument("--closure-tol", type=float, default=1e-2,
-                   help="largest |D(R)D(S) - D(RS)| accepted for a multiplet "
+                   help="largest |D(R)D(S) - D(RS)| accepted for a degenerate set "
                         "(default 1e-2)")
     p.add_argument("-o", "--out", default=None,
                    help="write the table to an .npz (per point: energies, "
@@ -89,7 +89,7 @@ def main(argv=None):
         worst = max(np.abs(M @ M.conj().T - np.eye(len(g0))).max()
                     for M in (rep_matrix_Q(A, o[2], o[3], o[4], kQ, g0)
                               for o in stab))
-        print(f"   unitarity on the lowest multiplet: {worst:.1e}"
+        print(f"   unitarity on the lowest degenerate set: {worst:.1e}"
               + ("" if worst < 1e-2 else "   <-- labels below are unsafe"))
 
         print(f"   {'states':<9} {'E (eV)':>9} {'chi(sh)':>9} "
@@ -134,17 +134,17 @@ def main(argv=None):
             saved[f"{pt}_{key}"] = np.array([r[col] for r in rows])
         saved[f"{pt}_chi"] = np.array([r[9] for r in rows], complex)
         if bad:
-            print(f"   {len(bad)} multiplet(s) flagged. 'closes only up to -1': the "
+            print(f"   {len(bad)} degenerate set(s) flagged. 'closes only up to -1': the "
                   f"conduction and valence\n   rotation blocks carry different spin "
                   f"signs for some operation (spinor Dmats from\n   different "
-                  f"conventions). 'does not close': a multiplet cut short by --deg-tol, a "
+                  f"conventions). 'does not close': a degenerate set cut short by --deg-tol, a "
                   f"band\n   window not closed under the group, or Dmats from another "
-                  f"SAVE. Labels of flagged\n   multiplets are not reliable.")
+                  f"SAVE. Labels of flagged\n   degenerate sets are not reliable.")
 
     print("\n   A residual near 0 is a clean assignment; 0.1-0.2 reflects the "
-          "finite mesh.\n   Larger values mean an incomplete multiplet -- try "
+          "finite mesh.\n   Larger values mean an incomplete degenerate set -- try "
           "another --deg-tol -- or mixed irreps.\n   closure: the largest "
-          "|D(R)D(S) - D(RS)| over the little group; near 0 means the multiplet "
+          "|D(R)D(S) - D(RS)| over the little group; near 0 means the degenerate set "
           "carries a true representation.")
     if a.out:
         saved["points"] = np.array(saved["points"])

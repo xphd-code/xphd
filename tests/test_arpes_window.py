@@ -88,8 +88,9 @@ def test_windowed_snapshot_gives_the_plain_map(monkeypatch, tmp_path):
     np.savez(w, t=np.array([0.0, 10.0]), F=np.stack([0 * F1, F1]), Q_red=kf[k_] + off,
              Q_coarse_red=kf[k_], band=s_, T=np.array(77.0),
              fwhm_exph_t=np.stack([gw, gw]).astype(np.float32), fwhm_exph0=gw.astype(np.float32))
-    arpes.main(run + ["--snapshots", str(w), "-o", str(tmp_path / "w.npz")])
-    arpes.main(run + ["--snapshots", str(w), "--eta-exph", "-o", str(tmp_path / "we.npz")])
+    arpes.main(run + ["--snapshots", str(w), "--at-parent", "-o", str(tmp_path / "w.npz")])
+    arpes.main(run + ["--snapshots", str(w), "--at-parent", "--eta-exph", "-o",
+                      str(tmp_path / "we.npz")])
     for a_, b_ in (("p.npz", "w.npz"), ("pe.npz", "we.npz")):
         P, W = np.load(tmp_path / a_), np.load(tmp_path / b_)
         for key in ("I", "I_fine", "edc_box", "fh"):

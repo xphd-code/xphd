@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import datetime
 import hashlib
+import json
 import io
 import os
 import platform
@@ -885,6 +886,7 @@ TITLES = {
     "irreps": "Irreducible representations", "selection-rule": "Selection rule",
     "dipoles": "Exciton dipoles", "chirality": "Helicity and valley polarization",
     "bte": "BTE", "arpes": "ARPES", "hpc-info": "HPC info",
+    "sectors": "Parity sectors", "sector-flux": "Sector exchange",
 }
 
 
@@ -920,7 +922,7 @@ PIPE_BOX = {
     **dict.fromkeys(("linewidth", "sweep", "unfold", "selfenergy", "lineshape"), "lw"),
     **dict.fromkeys(("parity", "band-parity", "irreps", "selection-rule"), "parity"),
     **dict.fromkeys(("dipoles", "chirality"), "dip"),
-    "bte": "bte", "arpes": "arpes",
+    "bte": "bte", "arpes": "arpes", "sectors": "bte", "sector-flux": "bte",
 }
 
 
@@ -1107,6 +1109,10 @@ def _plot_known(d, p):
         return _plot_arpes(d, name)
     if {"times", "omega", "edc_zone_t"} <= k:
         return _plot_arpes_series(d, name)
+    if {"share_odd", "dmu", "D_even"} <= k:
+        return _plot_sectors(d, name)
+    if {"tau_ex", "by_branch", "hist"} <= k:
+        return _plot_sector_flux(d, name)
     if {"Q_red", "E_n"} <= k and ("LW" in k or "LW_eV" in k):
         return _plot_sweep(d, name)
     if {"chi", "E", "Q_red"} <= k:
@@ -1121,7 +1127,7 @@ def _fig(n, title, caption=""):
     cols = 1 if n == 1 else 2
     fig, ax = plt.subplots(rows, cols, figsize=(11.69, 8.27), squeeze=False)
     lines = textwrap.wrap(caption, 172) if caption else []
-    fig.subplots_adjust(left=0.07, right=0.95, top=0.9, bottom=0.1 + 0.019 * len(lines),
+    fig.subplots_adjust(left=0.07, right=0.95, top=0.9, bottom=0.135 + 0.021 * len(lines),
                         wspace=0.28, hspace=0.42)
     fig.suptitle(title, fontsize=13, color=ACCENT, weight="bold")
     fig._xphd_caption = caption
@@ -1603,6 +1609,97 @@ def _plot_bte(d, name):
         _zone(fig, ax[2], qs, pop, _basis(qs, pop), "population / N(0)", cmap="viridis")
     else:
         _no_path(ax[2])
+    return fig
+
+
+EVEN_C, ODD_C = "#2A78D6", "#EB6834"
+
+
+def _plot_sectors(d, name):
+    t = np.asarray(d["t"], float)
+    pos = t > 0
+    eq = np.asarray(d["share_eq"], float)
+    times = {k: float(d[k]) for k in ("t_in", "t_x", "tau_x") if k in d}
+    Tk = float(d["T"]) if "T" in d else np.nan
+    txt = ", ".join(f"{k} = {v:.4g} fs" for k, v in times.items() if np.isfinite(v))
+    has_rho = "rho" in d and float(d["R_eq"]) > 0
+    fig, ax = _fig(3 if has_rho else 2,
+                   f"{name}:  mirror-parity sectors" + (f", {Tk:g} K" if np.isfinite(Tk) else ""),
+                   "(a) Share of the excitons in the even and the odd sector against time; "
+                   "dashed: the Boltzmann shares. (b) Distance of each sector from its own "
+                   "Boltzmann distribution, D, and the chemical-potential difference between "
+                   "the sectors, |dmu|/kT; dotted lines: the thresholds for t_in and t_x."
+                   + (" (c) Ratio of z-polarized to in-plane emission from the light cone, "
+                      "over its equilibrium value, with exp(dmu/kT) dashed." if has_rho else "")
+                   + (f" {txt}." if txt else ""))
+    _panel(ax[0], "a", "Sector shares")
+    for s, c, e in (("even", EVEN_C, eq[0]), ("odd", ODD_C, eq[1])):
+        ax[0].plot(t[pos], 100 * np.asarray(d[f"share_{s}"], float)[pos], color=c, label=s)
+        ax[0].axhline(100 * e, color=c, lw=0.8, ls="--")
+    ax[0].set(xlabel="t  (fs)", ylabel="share (%)", xscale="log")
+    ax[0].legend(fontsize=8)
+    _panel(ax[1], "b", "Inside and between the sectors")
+    for s, c in (("even", EVEN_C), ("odd", ODD_C)):
+        y = np.asarray(d[f"D_{s}"], float)[pos]
+        if np.isfinite(y).any():
+            ax[1].plot(t[pos], np.maximum(y, 1e-16), color=c, label=f"D {s}")
+    ax[1].plot(t[pos], np.maximum(np.abs(np.asarray(d["dmu"], float)[pos]), 1e-16), color=INK,
+               label="|dmu| / kT")
+    st = json.loads(str(d["settings"])) if "settings" in d else {}
+    for key in ("d_tol", "dmu_tol"):
+        if key in st:
+            ax[1].axhline(st[key], color=MUTED, lw=0.7, ls=":")
+    ax[1].set(xlabel="t  (fs)", xscale="log", yscale="log", ylim=(1e-6, None))
+    for v in (times.get("t_in"), times.get("t_x")):
+        if v is not None and np.isfinite(v) and v > 0:
+            for a in ax[:2]:
+                a.axvline(v, color=MUTED, lw=0.7, ls="--")
+    ax[1].legend(fontsize=8)
+    if has_rho:
+        _panel(ax[2], "c", "Polarization of the emission")
+        rho = np.asarray(d["rho"], float)[pos]
+        ok = np.isfinite(rho) & (rho > 0)
+        ax[2].plot(t[pos][ok], rho[ok], color=INK, label="I_z / I_par over equilibrium")
+        ax[2].plot(t[pos], np.exp(np.asarray(d["dmu"], float)[pos]), color=MUTED, ls="--",
+                   label="exp(dmu / kT)")
+        ax[2].axhline(1.0, color=MUTED, lw=0.7, ls=":")
+        ax[2].set(xlabel="t  (fs)", xscale="log", yscale="log")
+        ax[2].legend(fontsize=8)
+    return fig
+
+
+def _plot_sector_flux(d, name):
+    import matplotlib.pyplot as plt
+    T = np.atleast_1d(np.asarray(d["T"], float))
+    hist = np.atleast_2d(np.asarray(d["hist"], float))
+    bins = np.asarray(d["hw_bins"], float)
+    share = np.atleast_2d(np.asarray(d["by_branch"], float))
+    names = [str(x) for x in np.asarray(d["branch_names"])] if "branch_names" in d else []
+    tau = np.asarray(d["tau_ex"], float) / 1e3
+    txt = "; ".join(f"{t:g} K: tau_x {v:.4g} ps" for t, v in zip(T, tau))
+    fig, ax = _fig(2, f"{name}:  exchange between the parity sectors",
+                   "The one-way equilibrium flux J from the even to the odd sector, split "
+                   "exactly over the transitions. (a) By the energy of the phonon carried. "
+                   "(b) By phonon branch. Exchange time from the slowest mode of the rate "
+                   f"matrix: {txt}.")
+    cmap = plt.get_cmap("viridis")
+    _panel(ax[0], "a", "Phonon energy carried")
+    centers = 0.5 * (bins[1:] + bins[:-1])
+    for k, t in enumerate(T):
+        ax[0].step(centers, 100 * hist[k], where="mid", color=cmap(k / max(len(T) - 1, 1) * 0.8),
+                   label=f"{t:g} K")
+    ax[0].set(xlabel="phonon energy  (meV)", ylabel="share of J  (%)")
+    ax[0].legend(fontsize=8)
+    _panel(ax[1], "b", "By branch")
+    nb = share.shape[1]
+    wbar = 0.8 / len(T)
+    for k, t in enumerate(T):
+        ax[1].bar(np.arange(nb) + (k - (len(T) - 1) / 2) * wbar, 100 * share[k], width=wbar,
+                  color=cmap(k / max(len(T) - 1, 1) * 0.8), label=f"{t:g} K")
+    lab = [f"{i + 1}" + (f"\n{names[i]}" if i < len(names) and names[i] not in ("-", "?") else "")
+           for i in range(nb)]
+    ax[1].set_xticks(np.arange(nb), lab, fontsize=8)
+    ax[1].set(xlabel="branch", ylabel="share of J  (%)")
     return fig
 
 

@@ -45,7 +45,7 @@ def _groups(E, tol):
     return out
 
 
-def _multiplet_sums(g2q, pg, ig, fg):
+def _degenerate_sums(g2q, pg, ig, fg):
     """|G|^2 summed over each (phonon group, initial group, final group)."""
     S = np.zeros((len(pg), len(ig), len(fg)))
     for a, p in enumerate(pg):
@@ -113,8 +113,8 @@ def symmetry_checks(arc, deg_tol, detail=False):
             fg = _groups(Em[q0], deg_tol)[:-1]
             if not ig or not fg:
                 continue
-            Sa = _multiplet_sums(g2[q0], pg, ig, fg)
-            Sb = _multiplet_sums(g2[k[q0]], pg, ig, fg)
+            Sa = _degenerate_sums(g2[q0], pg, ig, fg)
+            Sb = _degenerate_sums(g2[k[q0]], pg, ig, fg)
             D = np.abs(Sa - Sb)
             num += D.sum()
             den += 0.5 * (Sa + Sb).sum()
@@ -155,7 +155,7 @@ def symmetry_checks(arc, deg_tol, detail=False):
             for q0 in np.argsort(-by_q)[:6]:
                 print(f"          {np.round(qf[q0], 4)}  ->  {np.round(qf[k[q0]], 4)}"
                       f"   {100 * by_q[q0] / by_q.sum():5.1f}%")
-    print(f"   |G|^2 summed over multiplets closer than {deg_tol * 1e3:g} meV "
+    print(f"   |G|^2 summed over degenerate sets closer than {deg_tol * 1e3:g} meV "
           f"({len(ig)} initial groups); OK below {OK_TOL:g}, FAIL above {FAIL_TOL:g}.")
     if not ok:
         print("   A mismatch means states at q and at its symmetry image are not\n"
@@ -176,7 +176,7 @@ def main(argv=None):
                    help="attribute any symmetry mismatch to phonon branches, "
                         "initial and final states, and list the worst q-points")
     p.add_argument("--deg-tol", type=float, default=0.015,
-                   help="eV; states closer than this form one multiplet in the "
+                   help="eV; states closer than this form one degenerate set in the "
                         "symmetry test (default 15 meV). At Q = 0 the BSE's "
                         "long-range exchange, taken along one direction, splits "
                         "each E' doublet into a longitudinal and a transverse "

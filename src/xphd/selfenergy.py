@@ -111,7 +111,7 @@ class SelfEnergy:
 
 def self_energy(archive, state, T, hw_fine=None, refine=1, window=None,
                 n_omega=241, flat_width=None, acoustic_cut=1e-4, pad=0.15,
-                band_interp="local", verbose=True):
+                band_interp="local", exchange=None, verbose=True):
     """Sigma_lambda(omega) for one initial state."""
     n1, n2 = archive.n1, archive.n2
     r = int(refine)
@@ -119,6 +119,10 @@ def self_energy(archive, state, T, hw_fine=None, refine=1, window=None,
 
     g2 = archive.grid("g2")[:, :, :, state, :]
     E_m = fine_band(archive.grid("E_m"), r, band_interp)
+    if exchange is not None and r > 1:
+        from .exchange import correct
+        E_m, _ = correct(E_m, archive.grid("E_m"), exchange, offset=archive.Q_red[:2],
+                         verbose=verbose, label="final states")
     hw_c = archive.grid("hw")
     if hw_fine is not None:
         hw = np.asarray(hw_fine, float)

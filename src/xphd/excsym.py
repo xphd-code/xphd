@@ -72,7 +72,7 @@ CHARACTER_TABLES = {
 
 
 def degeneracy_groups(E, tol=1e-4):
-    """Indices grouped into degenerate multiplets."""
+    """Indices grouped into degenerate sets."""
     E = np.asarray(E, float)
     groups, cur = [], [0]
     for k in range(1, len(E)):
@@ -92,7 +92,7 @@ def rep_matrix(A, Dc, Dv, kmap, group):
 
 
 def characters(A, ops, group, E=None, tol=1e-4, verbose=True):
-    """Character of a degenerate multiplet under each operation."""
+    """Character of a degenerate set under each operation."""
     chi = {}
     for lab, Dc, Dv, kmap in ops:
         D = rep_matrix(A, Dc, Dv, kmap, group)
@@ -101,7 +101,7 @@ def characters(A, ops, group, E=None, tol=1e-4, verbose=True):
             uni = np.abs(D @ np.conj(D).T - np.eye(len(group))).max()
             if uni > 1e-3:
                 print(f"    [warn] {lab}: representation is not unitary "
-                      f"(dev {uni:.1e}); the multiplet is probably incomplete")
+                      f"(dev {uni:.1e}); the degenerate set is probably incomplete")
     return chi
 
 
@@ -132,7 +132,7 @@ CLASS_SIZES = {"D3h": (1, 2, 3, 1, 2, 3), "C3v": (1, 2, 3), "C3h": (1, 2, 1, 2),
 
 
 def decompose_characters(chi_by_class, table="D3h"):
-    """A multiplet's characters as a sum of irreps."""
+    """A degenerate set's characters as a sum of irreps."""
     cls = CLASSES[table]
     w = np.array(CLASS_SIZES[table], float)
     v = np.array([chi_by_class[c] for c in cls], complex)
@@ -240,11 +240,11 @@ def group_name(stab):
     raise SystemExit(f"unrecognised little group of order {n}: {sorted(labs)}")
 
 
-def rep_closure(A, stab, kQ, multiplet, tol=1e-3):
-    """Does the multiplet carry a true representation of the little group?"""
-    mats = [rep_matrix_Q(A, o[2], o[3], o[4], kQ, multiplet) for o in stab]
+def rep_closure(A, stab, kQ, deg_set, tol=1e-3):
+    """Does the degenerate set carry a true representation of the little group?"""
+    mats = [rep_matrix_Q(A, o[2], o[3], o[4], kQ, deg_set) for o in stab]
     n = len(mats)
-    I = np.eye(len(multiplet))
+    I = np.eye(len(deg_set))
     unitary = max(float(np.abs(M @ M.conj().T - I).max()) for M in mats) if n else 0.0
     Rs = [np.rint(np.asarray(o[1], float)).astype(int) for o in stab]
     index = {tuple(R.ravel()): i for i, R in enumerate(Rs)}
@@ -271,9 +271,9 @@ def rep_closure(A, stab, kQ, multiplet, tol=1e-3):
     return best
 
 
-def class_characters(A, stab, kQ, multiplet):
-    """Characters of a degenerate multiplet -- a list of state indices, not a point group --
-    taking one representative per class."""
+def class_characters(A, stab, kQ, deg_set):
+    """Characters of a degenerate set -- a list of state indices, not a point group -- taking
+    one representative per class."""
     reps = {}
     for o in stab:
         reps.setdefault(o[0], o)
@@ -286,5 +286,5 @@ def class_characters(A, stab, kQ, multiplet):
                 break
     chi = {}
     for lab, (_, R, Dc, Dv, kmap) in reps.items():
-        chi[lab] = complex(np.trace(rep_matrix_Q(A, Dc, Dv, kmap, kQ, multiplet)))
+        chi[lab] = complex(np.trace(rep_matrix_Q(A, Dc, Dv, kmap, kQ, deg_set)))
     return chi

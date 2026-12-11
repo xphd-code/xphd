@@ -44,7 +44,7 @@ class LinewidthResult:
         with np.errstate(divide="ignore"):
             return HBAR_EV_PS / self.total
 
-    def by_multiplet(self, it: int = 0):
+    def by_group(self, it: int = 0):
         """[(label, total, emission, absorption, tau_ps), ...] in meV / ps."""
         rows = []
         for g in self.groups:
@@ -60,12 +60,12 @@ class LinewidthResult:
         for it, T in enumerate(self.T):
             print(f"\nT = {T:6.1f} K   [FWHM, meV]")
             print("     states |    total |  emission | absorption |    tau (ps)")
-            for lab, t, e, a, tau in self.by_multiplet(it):
+            for lab, t, e, a, tau in self.by_group(it):
                 print(f"  {lab:>9s} | {t:8.3f} | {e:9.3f} | {a:10.3f} "
                       f"| {tau:11.4f}")
 
     def mode_report(self, it: int = 0):
-        """Per-branch linewidth for each multiplet, FWHM in meV."""
+        """Per-branch linewidth for each degenerate set, FWHM in meV."""
         if self.mode_em is None:
             print("   (no per-branch data in this result)")
             return
@@ -85,7 +85,7 @@ class LinewidthResult:
             print(f"   {lab:>9}" + "".join(f"{x:10.3f}" for x in tot)
                   + f"{tot.sum():10.3f}")
         print("\n   emission share by branch [%]  (- where the branch "
-              "contributes < 0.1% of the multiplet)")
+              "contributes < 0.1% of the degenerate set)")
         for g in self.groups:
             lab = "{" + ",".join(str(k + 1) for k in g) + "}"
             e = em[g].mean(axis=0); t = (em[g] + ab[g]).mean(axis=0)
@@ -93,7 +93,7 @@ class LinewidthResult:
             cells = [f"{100*e[m]/t[m]:10.1f}" if t[m] > 1e-3 * tt
                      else f"{'-':>10}" for m in range(nmod)]
             print(f"   {lab:>9}" + "".join(cells))
-        print(f"\n   branch sum vs multiplet total: {worst:.1e} relative"
+        print(f"\n   branch sum vs degenerate set total: {worst:.1e} relative"
               + ("" if worst < 1e-6 else "   <-- INCONSISTENT"))
 
     def save_modes(self, path):
@@ -168,7 +168,7 @@ class LinewidthResult:
                    + [f"{v*1e3:{w}.4f}" for v in self.absorption[it]])
             L.append(sep.join(x.strip() for x in row) if sep else "".join(row))
 
-        L += ["", "# multiplet averages (degenerate states combined)",
+        L += ["", "# degenerate set averages (degenerate states combined)",
               "# " + "  ".join("{" + ",".join(str(k+1) for k in g) + "}"
                                for g in self.groups)]
         hdr = ("#" + "T(K)".rjust(w - 1)
@@ -351,7 +351,8 @@ def linewidth_one(E_n, E_m, w_ph, g2_coarse, r, T, flat_width,
 def compute(archive, temperatures, hw_fine=None, refine=1, scheme="const",
             flat_width=None, acoustic_cut=1e-4, fwhm=True,
             deg_tol=2e-3, states=None, acoustic_model="none",
-            n_acoustic=3, n_shell=3, band_interp="local", verbose=True):
+            n_acoustic=3, n_shell=3, band_interp="local", exchange=None,
+            verbose=True):
     """Linewidths for every state in `archive` at each temperature."""
     n1, n2 = archive.n1, archive.n2
     r = int(refine)
@@ -372,6 +373,11 @@ def compute(archive, temperatures, hw_fine=None, refine=1, scheme="const",
 
     E_m = fine_band(E_m_c, r, band_interp)
     meta = {}
+    if exchange is not None and r > 1:
+        from .exchange import correct
+        E_m, _ = correct(E_m, E_m_c, exchange, offset=archive.Q_red[:2], verbose=verbose,
+                         label="final states")
+        meta.update(exchange.as_meta())
     if r > 1 and verbose and band_interp == "local":
         print("  exciton energies: local quadratic around each mesh point "
               "(nodes exact, no ringing)")
@@ -507,7 +513,7 @@ class Interference:
         print("   positive = constructive: the couplings add, as for non-polar")
         print("   optical modes, or for the Frohlich term at larger q where the")
         print("   cancellation lifts. The sign of the LO term can therefore")
-        print("   differ between multiplets; `xphd frohlich` resolves it by q.")
+        print("   differ between degenerate sets; `xphd frohlich` resolves it by q.")
 
     def mode_table(self):
         """Per-branch cross term, meV."""
@@ -524,7 +530,7 @@ class Interference:
             lab = "{" + ",".join(str(m + 1) for m in g) + "}"
             v = cross[:, g].mean(axis=1) * 1e3
             print(f"   {lab:>9}" + "".join(f"{x:+10.3f}" for x in v))
-        print("   a sign that holds per branch, not just per multiplet, is what")
+        print("   a sign that holds per branch, not just per degenerate set, is what")
         print("   rules out a coincidence across a handful of points.")
 
 

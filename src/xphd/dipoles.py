@@ -79,7 +79,7 @@ def full_zone_dipoles(ylat, path, bs_bands):
 
 
 def residual_verdict(mine, ref, k=3, max_spread=1.25):
-    """Compare per-multiplet |D|^2 with yambo's residuals."""
+    """Compare per degenerate set |D|^2 with yambo's residuals."""
     mine, ref = np.asarray(mine, float), np.asarray(ref, float)
     k = min(k, len(mine))
     tm = set(np.argsort(mine)[::-1][:k])
@@ -90,13 +90,13 @@ def residual_verdict(mine, ref, k=3, max_spread=1.25):
     if tm == tr and spread <= max_spread:
         return "AGREE", spread
     if tm == tr:
-        return (f"DISAGREE -- same brightest multiplets, but the ratio varies x{spread:.1f}: "
+        return (f"DISAGREE -- same brightest degenerate sets, but the ratio varies x{spread:.1f}: "
                 f"the dipoles are NOT proportional to yambo's"), spread
-    return "DISAGREE -- different brightest multiplets; inspect before use", spread
+    return "DISAGREE -- different brightest degenerate sets; inspect before use", spread
 
 
-def multiplet_checks(dexc, groups, E, rel=1e-3):
-    """Symmetry checks on the in-plane dipoles of each multiplet."""
+def degenerate_checks(dexc, groups, E, rel=1e-3):
+    """Symmetry checks on the in-plane dipoles of each degenerate set."""
     D = np.asarray(dexc)[:2]
     fin = (np.abs(D) ** 2).sum(axis=0)
     trace = np.array([fin[g].sum() for g in groups])
@@ -125,7 +125,7 @@ def _aniso(D, idx):
 
 
 def isotropic_cluster(dexc, E, g, tol=2e-2, max_span=2e-3, max_add=12):
-    """Grow multiplet g by its energy neighbours until its in-plane tensor is isotropic."""
+    """Grow degenerate set g by its energy neighbours until its in-plane tensor is isotropic."""
     D = np.asarray(dexc)
     order = np.argsort(E, kind="stable")
     rank = np.empty_like(order)
@@ -163,7 +163,7 @@ def isotropic_cluster(dexc, E, g, tol=2e-2, max_span=2e-3, max_add=12):
 
 
 def strongest_neighbour(dexc, E, g, window=5e-3):
-    """The brightest state (in-plane) within window eV of multiplet g, outside it."""
+    """The brightest state (in-plane) within window eV of degenerate set g, outside it."""
     D = np.asarray(dexc)
     fin = (np.abs(D[:2]) ** 2).sum(axis=0)
     e0, inside = float(np.mean(E[list(g)])), set(int(n) for n in g)
@@ -239,7 +239,7 @@ def main(argv=None):
         ref = np.array([yam[g].sum() for g in groups])
         k = min(3, len(groups))
         tm, tr_ = set(np.argsort(mine)[::-1][:k]), set(np.argsort(ref)[::-1][:k])
-        print(f"\n   against yambo's residuals, by degenerate multiplet:")
+        print(f"\n   against yambo's residuals, by degenerate set:")
         for gi in sorted(tm | tr_, key=lambda g: E[groups[g][0]]):
             g = groups[gi]
             lab = f"{g[0]+1}" if len(g) == 1 else f"{g[0]+1}-{g[-1]+1}"
@@ -247,19 +247,19 @@ def main(argv=None):
             print(f"     {lab:<10} {E[g[0]]:.4f}  this {mine[gi]:.4e}  "
                   f"yambo {ref[gi]:.4e}  ratio {ratio:.4e}")
         verdict, spread = residual_verdict(mine, ref, k)
-        print(f"   brightest {k} multiplets: {verdict}")
-        print("   Agreement means a CONSTANT ratio across multiplets (the units differ).")
+        print(f"   brightest {k} degenerate sets: {verdict}")
+        print("   Agreement means a CONSTANT ratio across degenerate sets (the units differ).")
         if verdict.startswith("DISAGREE") and tm == tr_:
             print("   Common causes: a BSE solved beyond Tamm-Dancoff (BSEmod = coupling), whose\n"
                   "   residuals mix resonant and antiresonant parts; or yambo rescaling the dipoles\n"
-                  "   by quasiparticle energies. Relative weights WITHIN one multiplet are unaffected.")
+                  "   by quasiparticle energies. Relative weights WITHIN one degenerate set are unaffected.")
         elif verdict.startswith("DISAGREE"):
             print("   Common causes: the dipoles are from another SAVE than the BSE (another nscf\n"
                   "   run: the wavefunction phases differ and do not cancel), or the band layout\n"
                   "   printed at the top is not the file's. Use the ndb.dipoles the BSE read.")
-    rows, accidental, former = multiplet_checks(dexc, groups, E)
+    rows, accidental, former = degenerate_checks(dexc, groups, E)
     TOL = 2e-2
-    print(f"\n   symmetry of the bright multiplets ({len(rows)} within 1e-3 of the "
+    print(f"\n   symmetry of the bright degenerate sets ({len(rows)} within 1e-3 of the "
           f"brightest; C3 requires 0, {TOL:g} allowed):")
     if rows:
         wa = max(rows, key=lambda r: r["aniso"])
@@ -280,7 +280,7 @@ def main(argv=None):
             res = [(r, isotropic_cluster(dexc, E, r["states"], TOL)) for r in bad]
             shut = [x for x in res if x[1]["closed"]]
             left = [x for x in res if not x[1]["closed"]]
-            print(f"     above {TOL:g}: {len(bad)} multiplets, the lowest at {bad[0]['E']:.4f} eV"
+            print(f"     above {TOL:g}: {len(bad)} degenerate sets, the lowest at {bad[0]['E']:.4f} eV"
                   + (f"; below it the largest anisotropy is {max(below):.1e}" if below else ""))
             print("     each grown by its nearest neighbours in energy until isotropic (within 2 meV):")
             print("       states     E (eV)  strength  aniso    result")
@@ -306,12 +306,12 @@ def main(argv=None):
                       f"depend on that mixing, the sums over each cluster do not")
             if left:
                 print(f"     {len(left)} do not close within 2 meV: not decided by this "
-                      f"test (a weak multiplet can borrow\n     from a bright state "
+                      f"test (a weak degenerate set can borrow\n     from a bright state "
                       f"further away). The expansion of the dipoles is the same for "
                       f"every\n     state, so an error in it would show below "
                       f"{bad[0]['E']:.4f} eV as well")
             print(f"     verdict: OK up to {bad[0]['E']:.4f} eV" +
-                  ("" if not left else f"; above it {len(left)} multiplet(s) undecided"))
+                  ("" if not left else f"; above it {len(left)} degenerate set(s) undecided"))
     if accidental:
         print(f"   {len(accidental)} group(s) of 3+ states closer than --deg-tol "
               f"{a.deg_tol:g} eV: accidental, not compared state by state, e.g. "

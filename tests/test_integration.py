@@ -414,7 +414,7 @@ def test_sweep_applies_the_same_acoustic_model(archive, tmp_path, monkeypatch):
 
 def test_linewidth_warns_when_a_minimum_is_left_at_none(archive, capsys,
                                                         monkeypatch):
-    """A multiplet with no emission at any temperature sits at a minimum."""
+    """A degenerate set with no emission at any temperature sits at a minimum."""
     import types, xphd.linewidth
     from xphd.cli import main
     fake = types.SimpleNamespace(

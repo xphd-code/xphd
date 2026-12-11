@@ -20,7 +20,7 @@ GROUPS = [
                                                "lineshape"]),
     ("Symmetry", ["parity", "band-parity", "irreps", "selection-rule"]),
     ("Optics", ["dipoles", "chirality"]),
-    ("Transport and photoemission", ["bte", "arpes"]),
+    ("Transport and photoemission", ["bte", "sectors", "sector-flux", "arpes"]),
     ("Parallel runs", ["hpc-info"]),
 ]
 EXTRA_GROUPS = []

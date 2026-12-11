@@ -9,6 +9,7 @@ import numpy as np
 
 from . import parallel
 from .io.excph import ExcPhArchive
+from .exchange import from_meta
 from .linewidth import compute
 
 __all__ = ["LinewidthField", "sweep"]
@@ -102,7 +103,9 @@ def _worker(args):
                   acoustic_cut=cfg["acoustic_cut"],
                   acoustic_model=cfg.get("acoustic_model", "none"),
                   n_shell=cfg.get("n_shell", 3),
-                  band_interp=cfg.get("band_interp", "local"), verbose=False)
+                  band_interp=cfg.get("band_interp", "local"),
+                  exchange=(from_meta(cfg["exchange"]) if cfg.get("exchange") else None),
+                  verbose=False)
     return (np.asarray(arc.Q_red, float), res.total, arc.E_n,
             res.mode_em, res.mode_ab)
 
@@ -111,7 +114,7 @@ def sweep(paths, temperatures, hw_fine=None, refine=None, fine=None,
           scheme="const", flat_width=None, acoustic_cut=1e-4,
           mesh=None, workers=1, expand_to=None, verbose=True,
           acoustic_model="none", n_shell=3, band_interp="local",
-          checkpoint=None):
+          checkpoint=None, exchange=None):
     """Linewidths for every archive matching `paths`."""
     if isinstance(paths, str):
         files = sorted(glob.glob(paths))
@@ -137,6 +140,8 @@ def sweep(paths, temperatures, hw_fine=None, refine=None, fine=None,
                acoustic_cut=acoustic_cut, hw_fine=hw_fine, mesh=mesh,
                acoustic_model=acoustic_model, n_shell=n_shell,
                band_interp=band_interp)
+    if exchange is not None:
+        cfg["exchange"] = exchange.as_meta()
 
     if verbose and parallel.is_root():
         print(f"{len(files)} Q-points, source {probe.n1}x{probe.n2} -> fine "
@@ -192,5 +197,6 @@ def sweep(paths, temperatures, hw_fine=None, refine=None, fine=None,
                           dict(mesh=np.array([probe.n1, probe.n2]), refine=r,
                                scheme=scheme, acoustic_cut=acoustic_cut,
                                acoustic_model=acoustic_model,
-                               n_shell=n_shell, band_interp=band_interp),
+                               n_shell=n_shell, band_interp=band_interp,
+                               **({} if exchange is None else exchange.as_meta())),
                           mode_em, mode_ab)
