@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use xphd, please cite the software as below and the article listed under references."
 title: "xphd: exciton-phonon dynamics from first principles"
 version: 2.2.0
-doi: "10.5281/zenodo.24184943"
+doi: "10.5281/zenodo.25081285"
 date-released: 2026-12-11
 license: MIT
 type: software
