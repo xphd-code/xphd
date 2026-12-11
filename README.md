@@ -158,7 +158,7 @@ If you use xphd, please cite
 ```bibtex
 @misc{saraswat2026dark,
   author        = {Saraswat, Rishabh and Ansari, Mantasha and Verma, Rekha and Bhattacharya, Sitangshu},
-  title         = {Real-time relaxation dynamics of dark excitons in mirror-symmetric monolayers},
+  title         = {Real-Time Relaxation Dynamics of Dark Excitons and Time-Resolved Photoemission in Mirror-Symmetric Monolayers},
   year          = {2026},
   eprint        = {2610.12996},
   archivePrefix = {arXiv}
@@ -169,7 +169,7 @@ If you use xphd, please cite
   title   = {xphd: exciton-phonon dynamics from first principles},
   version = {2.2.0},
   year    = {2026},
-  doi     = {10.5281/zenodo.24184943},
+  doi     = {10.5281/zenodo.25081285},
   url     = {https://github.com/xphd-code/xphd}
 }
 ```
